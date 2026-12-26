@@ -102,10 +102,10 @@ function Rollout({ r }: { r: Rehearsal }) {
         </>
       )}
       {r.tests.length > 0 ? (
-        <table className="checks">
+        <div className="scroll"><table className="checks">
           <thead><tr><th>Canary test</th><th>Result</th><th>Output</th></tr></thead>
           <tbody>{r.tests.map((t, i) => <tr key={i}><th scope="row">{t.weight}% of pods</th><td className={t.passed ? 'good' : 'bad'}>{t.passed ? 'Passed' : 'Failed'}</td><td><pre className="plain">{t.log}</pre></td></tr>)}</tbody>
-        </table>
+        </table></div>
       ) : <p className="soft">{name(r.env)} moves in one step, with health checks but no canary test.</p>}
     </section>
   );
