@@ -57,7 +57,7 @@ export function Environments({ state, act, busy }: { state: State; act: Act; bus
           ))}
         </svg>
         <p className="legend"><i className="current" />Current<i className="new" />New<i className="failed" />Errors</p>
-        <label className="switch"><input type="checkbox" checked={state.traffic} onChange={(e) => act('traffic', { on: e.target.checked })} />Simulated traffic</label>
+        <label className="switch"><input type="checkbox" checked={state.traffic} onChange={(e) => act('traffic', { on: e.target.checked })} />Simulated visitors</label>
         <p className="soft">Rollouts go 5%, 50%, 100%, with at least 30 requests on the new version at each step. A rollout is reverted when the new version has 2 or more errors and its error rate is over 2 points above the current version.</p>
       </section>
 

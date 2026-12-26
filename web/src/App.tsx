@@ -2,35 +2,46 @@ import { useEffect, useState } from 'react';
 import { ChangePage } from './Change.tsx';
 import { Environments } from './Environments.tsx';
 import { Pipeline } from './Pipeline.tsx';
-import { post, useLive, type State } from './live.ts';
-import { GROUPS, short, standing, time, type Group } from './status.ts';
+import { post, useLive, type Act, type State } from './live.ts';
+import { effect } from './plain.ts';
+import { GROUPS, standing, time, type Group } from './status.ts';
 
-function List({ state }: { state: State }) {
+function Request({ act, busy }: { act: Act; busy: boolean }) {
+  const [text, setText] = useState('');
+  return (
+    <form className="request" onSubmit={(e) => { e.preventDefault(); void act('request', { text }).then((id) => { if (typeof id === 'string') location.hash = encodeURIComponent(id); }); }}>
+      <label htmlFor="request">What would you like to change?</label>
+      <textarea id="request" rows={2} value={text} placeholder="For example: offer free shipping in the US on orders over $50" onChange={(e) => setText(e.target.value)} />
+      <div className="row"><button className="primary" disabled={busy || text.trim().length < 10}>Ask Claude to build it</button><span className="soft">It gets checked like every other change. Customers don’t see it until you release it.</span></div>
+    </form>
+  );
+}
+
+function List({ state, act, busy }: { state: State; act: Act; busy: boolean }) {
   const rows = state.changes.map((c) => ({ c, s: standing(c, state) })).sort((a, b) => a.c.title.localeCompare(b.c.title));
   return (
     <main>
       <h1>Changes</h1>
-      {!rows.length && <p className="soft">No branches yet. Push one to the repository to start its checks.</p>}
+      <Request act={act} busy={busy} />
       {rows.length > 0 && (
         <div className="scroll">
           <table className="list">
-            <thead><tr><th>Change</th><th>Status</th><th>Differences</th><th>Unit tests</th><th>Rollback</th><th>Lines not run</th><th>Commit</th><th>Updated</th></tr></thead>
+            <thead><tr><th>Change</th><th>Status</th><th>What’s different</th><th>Tests</th><th>Can be undone</th><th>New code tried</th><th>Updated</th></tr></thead>
             {(Object.keys(GROUPS) as Group[]).map((g) => {
               const items = rows.filter((r) => r.s.group === g);
               return items.length > 0 && (
                 <tbody key={g}>
-                  <tr className="group"><th colSpan={8} scope="rowgroup">{GROUPS[g]} ({items.length})</th></tr>
+                  <tr className="group"><th colSpan={7} scope="rowgroup">{GROUPS[g]} ({items.length})</th></tr>
                   {items.map(({ c, s }) => {
-                    const r = c.report, critical = r?.differences.filter((d) => d.serious).length ?? 0, tests = c.steps[1]?.state;
+                    const r = c.report, serious = r?.differences.some((d) => d.serious && c.decisions[d.key]?.verdict !== 'expected'), tests = c.steps[1]?.state;
                     return (
                       <tr key={c.id}>
-                        <td><a href={`#${encodeURIComponent(c.id)}`}>{c.title}</a><code>{c.id}</code></td>
+                        <td><a href={`#${encodeURIComponent(c.id)}`}>{c.title}</a></td>
                         <td className={s.bad ? 'bad' : ''}>{s.label}</td>
-                        <td>{r ? <>{r.differences.length}{critical > 0 && <span className="bad"> ({critical} critical)</span>}</> : ''}</td>
+                        <td className={serious ? 'bad' : ''}>{effect(c)}</td>
                         <td className={tests === 'failed' ? 'bad' : r?.testsEdited.length ? 'warn' : ''}>{tests === 'failed' ? 'Failed' : tests === 'passed' ? (r?.testsEdited.length ? 'Passed, edited' : 'Passed') : ''}</td>
-                        <td className={r && !r.undo.safe ? 'bad' : ''}>{r ? (r.undo.safe ? 'Safe' : 'Unsafe') : ''}</td>
-                        <td className={r?.untested.length ? 'warn' : ''}>{r ? (r.measured ? `${r.untested.length} of ${r.changedLines}` : 'Not measured') : ''}</td>
-                        <td><code>{short(c.head)}</code></td>
+                        <td className={r && !r.undo.safe ? 'bad' : ''}>{r ? (r.undo.safe ? 'Yes' : 'No') : ''}</td>
+                        <td className={r?.untested.length ? 'warn' : ''}>{r ? (!r.measured ? 'Not known' : r.untested.length ? `${r.changedLines - r.untested.length} of ${r.changedLines} lines` : 'All') : ''}</td>
                         <td>{time(c.updated)}</td>
                       </tr>
                     );
@@ -58,10 +69,10 @@ export function App() {
     return () => removeEventListener('hashchange', read);
   }, []);
 
-  const act = async (path: string, body?: unknown) => {
+  const act: Act = async (path, body) => {
     setBusy(true);
-    try { await post(`${state!.project}/${path}`, body); setError(null); }
-    catch (err) { setError((err as Error).message); }
+    try { const made = await post(`${state!.project}/${path}`, body); setError(null); return made ?? true; }
+    catch (err) { setError((err as Error).message); return false; }
     finally { setBusy(false); }
   };
 
@@ -88,7 +99,7 @@ export function App() {
       {pipeline ? <Pipeline path={hash.slice('/github/'.length)} root="#/github" />
         : environments ? <Environments state={state} act={act} busy={busy} />
         : change ? <ChangePage key={`${state.project}/${change.id}`} change={change} state={state} act={act} busy={busy} />
-        : <List state={state} />}
+        : <List state={state} act={act} busy={busy} />}
     </>
   );
 }

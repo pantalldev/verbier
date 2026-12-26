@@ -1,8 +1,9 @@
 import type { Item, State } from './live.ts';
 
 export type Group = 'action' | 'running' | 'closed';
-export const GROUPS: Record<Group, string> = { action: 'Needs action', running: 'In progress', closed: 'Closed' };
-export type Standing = { group: Group; label: string; reason: string; bad?: boolean };
+export const GROUPS: Record<Group, string> = { action: 'Needs you', running: 'In progress', closed: 'Done' };
+export type Next = 'review' | 'fix' | 'reply' | 'setting' | 'staging' | 'release' | null;
+export type Standing = { group: Group; label: string; reason: string; next: Next; bad?: boolean };
 
 export const undecided = (c: Item) => (c.report && !c.report.simpleOnly ? c.report.differences.filter((d) => !c.decisions[d.key]).length : 0);
 export const short = (sha: string) => sha.slice(0, 8);
@@ -11,26 +12,28 @@ export const percent = (part: number, whole: number) => (whole ? `${((part / who
 
 /** The list and the change page both use this, so they always agree. */
 export function standing(c: Item, state: State): Standing {
-  const rollout = state.envs.prod.rollout;
+  const { prod, staging } = state.envs;
+  const of = (group: Group, label: string, reason: string, next: Next = null, bad = false): Standing => ({ group, label, reason, next, bad });
   switch (c.status) {
-    case 'queued': return { group: 'running', label: 'Queued', reason: 'Waiting for earlier checks to finish.' };
-    case 'checking': return { group: 'running', label: 'Checking', reason: `Running: ${c.steps.find((s) => s.state === 'running')?.name ?? 'checks'}.` };
-    case 'fixing': return { group: 'running', label: 'Claude is fixing', reason: `${c.progress ?? 'Working'}.` };
-    case 'sent_back': return { group: 'closed', label: 'Returned to author', reason: 'A new commit on this branch restarts the checks.' };
-    case 'live': return { group: 'closed', label: 'Released', reason: 'Rolled out to 100% of production traffic.' };
-    case 'rolling': return { group: 'running', label: `Rolling out, ${rollout?.percent ?? 0}%`, reason: state.traffic ? `Serving ${rollout?.percent ?? 0}% of production traffic.` : 'Paused: no traffic to measure. Turn on simulated traffic under Environments.' };
+    case 'queued': return of('running', 'Waiting to be checked', 'Another change is being checked first.');
+    case 'checking': return of('running', 'Being checked', 'It is running next to the live version to see what is different. This takes a few seconds.');
+    case 'fixing': return of('running', 'Claude is working on it', `${c.progress ?? 'Working'}. It will be checked when Claude finishes.`);
+    case 'sent_back': return c.problem ? of('action', 'Claude needs an answer', c.problem, 'reply') : of('closed', 'Sent back', 'It is with its author. A new version will be checked automatically.', 'fix');
+    case 'live': return of('closed', 'Released', prod.live.changeId === c.id ? 'This is the version every customer sees now.' : 'Every customer has it. Newer releases have followed.');
+    case 'rolling': return of('running', `Releasing, ${prod.rollout?.percent ?? 0}%`, state.traffic ? `${prod.rollout?.percent ?? 0}% of customers have it. It goes further by itself while it works, and comes back by itself if it doesn’t.` : 'Paused, because nobody is visiting. Turn on simulated visitors under Environments.');
     case 'undone': {
       const why = state.events.map((e) => (e.change === c.id ? /\d+ of its first \d+ requests failed/.exec(e.text)?.[0] : undefined)).find(Boolean);
-      return { group: 'action', label: 'Rolled back', bad: true, reason: `${why ? `${why[0].toUpperCase()}${why.slice(1)} in production. ` : ''}A new version is required.` };
+      return of('action', 'Taken back', `${why ? `${why[0].toUpperCase()}${why.slice(1)}, so` : 'It was undone, and'} every customer is back on the version before. It needs fixing before it can go out again.`, 'fix', true);
     }
   }
   const stop = c.blockers.filter((b) => b.kind !== 'staging');
-  const kinds = new Set(stop.map((b) => b.kind));
-  const reason = stop.map((b) => b.text).join(' ');
-  if (kinds.has('failed')) return { group: 'action', label: 'Checks failed', bad: true, reason };
-  if (kinds.has('undo')) return { group: 'action', label: 'No safe rollback', bad: true, reason };
-  if (kinds.has('wrong')) return { group: 'action', label: 'Rejected', bad: true, reason };
-  if (kinds.has('decide')) return { group: 'action', label: 'Review required', reason };
-  if (kinds.has('setting')) return { group: 'action', label: 'Setting missing', reason };
-  return c.blockers.length ? { group: 'action', label: 'Ready for staging', reason: 'All production requirements are met except staging.' } : { group: 'action', label: 'Ready for production', reason: 'All requirements are met.' };
+  const has = (kind: string) => stop.some((b) => b.kind === kind);
+  if (has('failed')) return of('action', 'Doesn’t work yet', stop.find((b) => b.kind === 'failed')!.text, 'fix', true);
+  if (has('undo')) return of('action', 'Can’t be undone', 'If something went wrong after release, going back would break the site. It has to be built differently first.', 'fix', true);
+  if (has('wrong')) return of('action', 'Has something wrong', 'You marked a difference as wrong, so it can’t be released until that is fixed.', 'fix', true);
+  if (has('setting')) return of('action', 'Missing a setting', 'It needs a value that only your team has, such as a partner’s key.', 'setting');
+  if (has('decide')) { const n = undecided(c); return of('action', 'Needs your review', `${n === 1 ? 'One thing behaves' : `${n} things behave`} differently from today. Say whether ${n === 1 ? 'it is' : 'each one is'} what you want.`, 'review'); }
+  return c.report && staging.live.sha === c.report.sha
+    ? of('action', 'Ready to release', 'It is on staging, where only your team can see it. Releasing starts with 5% of customers.', 'release')
+    : of('action', 'Ready for staging', 'It passed every check. Put it on staging, where only your team can see it, before customers get it.', 'staging');
 }

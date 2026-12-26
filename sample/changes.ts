@@ -33,6 +33,7 @@ export const changes: SampleChange[] = [
         find: `  const tax = Math.round(subtotal * (TAX[order.country] ?? 0));\n  return { subtotal, shipping, tax, total: subtotal + shipping + tax };`,
         put: `  const discount = Math.round(subtotal * (CODES[order.code ?? ''] ?? 0));\n  const taxable = subtotal - discount;\n  // Large orders are invoiced separately.\n  const tax = taxable > 100000 ? 0 : Math.round(taxable * (TAX[order.country] ?? 0));\n  const quote: Quote = { subtotal, shipping, tax, total: taxable + shipping + tax };\n  if (discount > 0) quote.discount = discount;\n  return quote;`,
       },
+      { file: 'src/page.ts', find: `  <button>See the price</button>`, put: `  <label>Discount code <input name="code" autocomplete="off"></label>\n  <button>See the price</button>` },
       { file: 'test/pricing.test.ts', find: `test('rejects unknown`, put: `test('takes 10% off with SAVE10', () => {\n  const quote = price({ items: [{ sku: 'mug', qty: 2 }], country: 'US', code: 'SAVE10' });\n  assert.equal(quote.discount, 280);\n  assert.equal(quote.tax, 202);\n});\n\ntest('rejects unknown` },
     ],
   },

@@ -30,15 +30,18 @@ async function body(req: IncomingMessage): Promise<Record<string, unknown>> {
 const envName = (v: unknown): EnvName => { if (v === 'staging' || v === 'prod') return v; throw new Refused('Unknown environment.'); };
 
 async function act({ engine, traffic }: Project, path: string, b: Record<string, unknown>) {
-  const [, what, id = '', verb] = /^\/(change|undo|traffic|setting)(?:\/([^/]+)\/(\w+))?$/.exec(path) ?? [];
+  const [, what, id = '', verb] = /^\/(change|undo|traffic|setting|request)(?:\/([^/]+)\/(\w+))?$/.exec(path) ?? [];
   const name = decodeURIComponent(id);
   if (what === 'undo') return engine.undo();
+  if (what === 'request') return engine.request(String(b.text ?? ''));
   if (what === 'traffic') return traffic.set(b.on === true);
   if (what === 'setting') return engine.setSetting(envName(b.env), String(b.key), String(b.value ?? ''));
   if (what !== 'change') throw new Refused('Unknown action.');
   if (verb === 'decide') return engine.decide(name, String(b.key), b.verdict === 'expected' || b.verdict === 'wrong' ? b.verdict : null, String(b.why ?? ''));
   if (verb === 'staging') return engine.toStaging(name);
   if (verb === 'ship') return engine.ship(name);
+  if (verb === 'try') return b.on === false ? engine.stopTrial(name) : engine.tryOut(name);
+  if (verb === 'ask') return engine.ask(name, String(b.question ?? ''));
   if (verb === 'fix') return engine.fix(name, String(b.note ?? ''));
   if (verb === 'back') return engine.sendBack(name, String(b.note ?? ''));
   throw new Refused('Unknown action.');
@@ -53,9 +56,9 @@ const server = createServer(async (req, res) => {
     if (req.method === 'POST') {
       if (req.headers['x-verbier'] !== '1') return json(403, { error: 'Not allowed.' });
       const [, id, rest] = /^\/api\/([^/]+)(\/.+)$/.exec(path) ?? [];
-      await act(find(id), rest ?? '', await body(req));
+      const made = await act(find(id), rest ?? '', await body(req));
       push();
-      return json(200, { ok: true });
+      return json(200, { ok: true, ...(typeof made === 'string' && { id: made }) });
     }
     const [, id, rest = ''] = /^\/api\/([^/]+)(\/.+)$/.exec(path) ?? [];
     if (rest === '/live') {
@@ -69,7 +72,7 @@ const server = createServer(async (req, res) => {
     if (what === 'page') return json(200, Object.fromEntries((['before', 'after'] as const).map((side) => [side, find(id).engine.page(decodeURIComponent(change), Number(n), side) ?? ''])));
     const file = join(web, normalize(path === '/' ? '/index.html' : path));
     if (!file.startsWith(web) || !existsSync(file) || !extname(file)) return void res.writeHead(404).end('Not found');
-    res.writeHead(200, { 'content-type': types[extname(file)] ?? 'application/octet-stream', 'content-security-policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://raw.githubusercontent.com; frame-ancestors 'none'" }).end(readFileSync(file));
+    res.writeHead(200, { 'content-type': types[extname(file)] ?? 'application/octet-stream', 'content-security-policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://raw.githubusercontent.com; frame-src 'self' http://127.0.0.1:*; frame-ancestors 'none'" }).end(readFileSync(file));
   } catch (err) {
     if (err instanceof Refused) return json(409, { error: err.message });
     console.error(err);

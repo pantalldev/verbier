@@ -22,7 +22,12 @@ export type Report = {
 export type Change = {
   id: string; title: string; says: string; author: string; head: string; status: Status; steps: Step[];
   risk: Risk | null; report: Report | null; decisions: Record<string, Decision>; note: string | null; problem: string | null; detail?: string | null; progress: string | null; attempts: number; updated: number;
+  /** What Claude says it did, when it wrote this version. */
+  wrote?: string | null;
 };
+export type Answer = { question: string; answer: string | null; failed?: boolean; at: number; head: string };
+/** Two private copies running side by side on fresh data: what customers have now, and this change. */
+export type Trial = { before: number; after: number; until: number };
 
 /** Something standing between a change and an environment. */
 export type Blocker = { gate: EnvName; kind: 'failed' | 'decide' | 'wrong' | 'setting' | 'undo' | 'staging' | 'undone' | 'sent_back'; text: string; settings?: string[] };

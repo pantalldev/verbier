@@ -1,6 +1,6 @@
 import { createServer, type IncomingMessage } from 'node:http';
 import { all } from './catalog.ts';
-import { home } from './copy.ts';
+import { home } from './page.ts';
 import { getOrder, open, saveOrder } from './db.ts';
 import { price, type Order } from './pricing.ts';
 
@@ -15,7 +15,7 @@ async function body(req: IncomingMessage): Promise<Order> {
 async function handle(req: IncomingMessage): Promise<[number, unknown]> {
   const route = `${req.method} ${req.url}`;
   if (route === 'GET /health') return [200, { ok: true }];
-  if (route === 'GET /') return [200, home(all().length)];
+  if (route === 'GET /') return [200, home(all())];
   if (route === 'GET /products') return [200, all()];
   if (route === 'POST /quote') return [200, price(await body(req))];
   if (route === 'POST /orders') {
