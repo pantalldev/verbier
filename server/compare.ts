@@ -65,7 +65,7 @@ export const words = (html: string) => html
 function pageTitle({ before, after }: { before: string; after: string }): string {
   const first = (t: string) => t.split('\n')[0];
   const [a, b] = [first(before), first(after)];
-  if (a.length > 60 || b.length > 60 || a === 'Same words') return 'The page looks different';
+  if (a.length > 60 || b.length > 60 || a === 'Same words') return after.includes('when used') ? 'The page does something different when used' : 'The page looks different';
   if (a === '(nothing)') return `“${b}” was added to the page`;
   if (b === '(nothing)') return `“${a}” is gone from the page`;
   return `“${a}” is now “${b}”`;
@@ -76,7 +76,10 @@ function changedWords(a: string, b: string): [string, string] {
   const x = words(a), y = words(b);
   const only = (p: string[], q: string[]) => p.filter((l) => !q.includes(l)).join('\n');
   const [before, after] = [only(x, y), only(y, x)];
-  return before || after ? [before || '(nothing)', after || '(nothing)'] : ['Same words', 'Same words, but the layout or styling changed'];
+  const SCRIPT = /<script[\s\S]*?<\/script>/gi, still = (html: string) => html.replace(SCRIPT, '');
+  const acts = JSON.stringify(a.match(SCRIPT)) !== JSON.stringify(b.match(SCRIPT));
+  if (before || after) return [before || '(nothing)', `${after || '(nothing)'}${acts ? '\n(What the page does when used changed too)' : ''}`];
+  return ['Same words', acts && still(a) === still(b) ? 'Same words, but what the page does when used changed' : 'Same words, but the layout or styling changed'];
 }
 
 const facts = (req: Recorded, before: Reply): Flat => {

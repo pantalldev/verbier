@@ -17,7 +17,7 @@ export function headline(d: Difference): string {
   const page = d.fields.find((f) => f.field === 'page');
   if (page) {
     const [a, b] = [page.before.split('\n')[0], page.after.split('\n')[0]];
-    if (page.before === 'Same words') return 'The page looks different, with the same words';
+    if (page.before === 'Same words') return page.after.includes('when used') ? 'The page does something different when someone uses it' : 'The page looks different, with the same words';
     if (a.length > 70 || b.length > 70) return 'The wording on the page changes';
     return a === '(nothing)' ? `The page also says “${b}”` : b === '(nothing)' ? `The page no longer says “${a}”` : `The page says “${b}” instead of “${a}”`;
   }

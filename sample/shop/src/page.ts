@@ -9,11 +9,12 @@ export const home = (products: Product[]) => `<!doctype html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${name}</title>
 <style>
-  body { font: 17px/1.5 Georgia, serif; color: #26221c; background: #fbf9f4; max-width: 34rem; margin: 0 auto; padding: 2.5rem 1.25rem; }
-  h1 { margin: 0; } h2 { font-size: 1.1rem; margin: 2rem 0 .5rem; }
+  body { font: 17px/1.5 Georgia, serif; color: #26221c; background: #fbf9f4; max-width: 34rem; margin: 0 auto; padding: 1.25rem; }
+  h1 { margin: 0; } h1 + p { margin: 0 0 .75rem; } h2 { font-size: 1.1rem; margin: 1.25rem 0 0; }
   ul { list-style: none; padding: 0; margin: 0; } li { display: flex; justify-content: space-between; padding: .4rem 0; border-bottom: 1px solid #e2dccf; }
-  label { display: block; margin-top: .7rem; } input, select, button { font: inherit; padding: .35rem .5rem; box-sizing: border-box; }
-  input, select { width: 100%; border: 1px solid #a89f8d; background: #fff; color: inherit; } button { margin-top: 1rem; background: #234; color: #fff; border: 0; padding: .5rem 1rem; cursor: pointer; }
+  form { display: grid; grid-template-columns: 1fr 1fr; gap: .6rem .9rem; margin-top: .5rem; } button { grid-column: 1 / -1; justify-self: start; }
+  label { display: block; } input, select, button { font: inherit; padding: .35rem .5rem; box-sizing: border-box; }
+  input, select { width: 100%; border: 1px solid #a89f8d; background: #fff; color: inherit; } button { background: #234; color: #fff; border: 0; padding: .5rem 1rem; cursor: pointer; }
   output { display: block; margin-top: 1rem; } dl { display: grid; grid-template-columns: 1fr auto; gap: .2rem; margin: 0; } dd { margin: 0; text-align: right; }
 </style>
 <h1>${name}</h1>

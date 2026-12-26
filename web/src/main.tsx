@@ -4,7 +4,14 @@ import '@fontsource/ibm-plex-sans/600.css';
 import '@fontsource/ibm-plex-mono/400.css';
 import { createRoot } from 'react-dom/client';
 import { App } from './App.tsx';
-import { PublicSite } from './Pipeline.tsx';
+import { demo } from './demo.ts';
+import { connect } from './live.ts';
 import './style.css';
 
-createRoot(document.getElementById('root')!).render(import.meta.env.MODE === 'pages' ? <PublicSite /> : <App />);
+if (import.meta.env.MODE === 'pages') {
+  connect(demo(`${import.meta.env.BASE_URL}demo.json`));
+  // Links made before the demo existed went straight to a pull request.
+  const old = /^#\/?((?:code|release)\/\d+)$/.exec(location.hash);
+  if (old) location.replace(`#/github/${old[1]}`);
+}
+createRoot(document.getElementById('root')!).render(<App />);

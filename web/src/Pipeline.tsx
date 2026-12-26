@@ -176,19 +176,3 @@ export function Pipeline({ path, root }: { path: string; root: string }) {
   const pull = (kind === 'code' ? results.code : results.deploy).pulls.find((p) => String(p.number) === number);
   return pull ? <Page pull={pull} kind={kind} root={root} /> : <Overview {...results} root={root} />;
 }
-
-export function PublicSite() {
-  const read = () => location.hash.replace(/^#\/?/, '');
-  const [path, setPath] = useState(read);
-  useEffect(() => {
-    const change = () => { setPath(read()); scrollTo(0, 0); };
-    addEventListener('hashchange', change);
-    return () => removeEventListener('hashchange', change);
-  }, []);
-  return (
-    <>
-      <header className="bar"><a className="name" href="#">Verbier</a><a className="source" href={`${OWNER}/verbier-json-server`}>Test on real bugs</a><a className="source" href={`${OWNER}/verbier`}>Source on GitHub</a></header>
-      <Pipeline path={path} root="#" />
-    </>
-  );
-}

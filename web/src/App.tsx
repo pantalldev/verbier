@@ -2,14 +2,22 @@ import { useEffect, useState } from 'react';
 import { ChangePage } from './Change.tsx';
 import { Environments } from './Environments.tsx';
 import { Pipeline } from './Pipeline.tsx';
-import { post, useLive, type Act, type State } from './live.ts';
+import { backend, useLive, type Act, type State } from './live.ts';
 import { effect } from './plain.ts';
 import { GROUPS, standing, time, type Group } from './status.ts';
 
-function Request({ act, busy }: { act: Act; busy: boolean }) {
+function Request({ act, busy, demo }: { act: Act; busy: boolean; demo: State['demo'] }) {
   const [text, setText] = useState('');
+  const ask = (text: string) => void act('request', { text }).then((id) => { if (typeof id === 'string') location.hash = encodeURIComponent(id); });
+  if (demo) return (
+    <section className="request">
+      <h2>What would you like to change?</h2>
+      <p className="soft">Pick one to see Claude build it. Installed on your Mac, you type anything.</p>
+      <div className="row">{demo.requests.map((r) => <button key={r} disabled={busy} onClick={() => ask(r)}>{r}</button>)}</div>
+    </section>
+  );
   return (
-    <form className="request" onSubmit={(e) => { e.preventDefault(); void act('request', { text }).then((id) => { if (typeof id === 'string') location.hash = encodeURIComponent(id); }); }}>
+    <form className="request" onSubmit={(e) => { e.preventDefault(); ask(text); }}>
       <label htmlFor="request">What would you like to change?</label>
       <textarea id="request" rows={2} value={text} placeholder="For example: offer free shipping in the US on orders over $50" onChange={(e) => setText(e.target.value)} />
       <div className="row"><button className="primary" disabled={busy || text.trim().length < 10}>Ask Claude to build it</button><span className="soft">It gets checked like every other change. Customers don’t see it until you release it.</span></div>
@@ -22,7 +30,7 @@ function List({ state, act, busy }: { state: State; act: Act; busy: boolean }) {
   return (
     <main>
       <h1>Changes</h1>
-      <Request act={act} busy={busy} />
+      <Request act={act} busy={busy} demo={state.demo} />
       {rows.length > 0 && (
         <div className="scroll">
           <table className="list">
@@ -71,12 +79,12 @@ export function App() {
 
   const act: Act = async (path, body) => {
     setBusy(true);
-    try { const made = await post(`${state!.project}/${path}`, body); setError(null); return made ?? true; }
+    try { const made = await backend.post(`${state!.project}/${path}`, body); setError(null); return made ?? true; }
     catch (err) { setError((err as Error).message); return false; }
     finally { setBusy(false); }
   };
 
-  if (!state) return <p className="soft wait">{connected ? 'Loading…' : 'Connecting to the Verbier server…'}</p>;
+  if (!state) return <p className="soft wait">{import.meta.env.MODE === 'pages' ? 'Loading…' : 'Connecting to the Verbier server…'}</p>;
   const environments = hash === '/environments', pipeline = hash.startsWith('/github');
   const change = state.changes.find((c) => c.id === decodeURIComponent(hash));
 
@@ -84,17 +92,19 @@ export function App() {
     <>
       <header className="bar">
         <a className="name" href="#">Verbier</a>
-        <label className="sr" htmlFor="project">Project</label>
+        {state.projects.length > 1 && <><label className="sr" htmlFor="project">Project</label>
         <select id="project" value={state.project} onChange={(e) => { localStorage.setItem('project', e.target.value); location.hash = environments ? '/environments' : ''; setProject(e.target.value); }}>
           {state.projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-        </select>
+        </select></>}
         <nav aria-label="Pages">
           <a href="#" aria-current={!environments && !pipeline ? 'page' : undefined}>Changes</a>
           <a href="#/environments" aria-current={environments ? 'page' : undefined}>Environments</a>
           <a href="#/github" aria-current={pipeline ? 'page' : undefined}>GitHub pipeline</a>
         </nav>
+        {state.demo && <><a className="source" href="https://github.com/pantalldev/verbier#tested-on-real-bugs">Tested on real bugs</a><a className="source" href="https://github.com/pantalldev/verbier">Source on GitHub</a></>}
         {!connected && <span className="bad">Reconnecting…</span>}
       </header>
+      {state.demo && !pipeline && <p className="notice">This is a recorded run on a sample shop, with real findings and Claude’s real replies. The buttons work, and only change this browser tab.</p>}
       {error && <p className="error" role="alert">{error}</p>}
       {pipeline ? <Pipeline path={hash.slice('/github/'.length)} root="#/github" />
         : environments ? <Environments state={state} act={act} busy={busy} />

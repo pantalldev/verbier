@@ -1,14 +1,24 @@
 # Verbier
 
-**AI writes the code. Verbier gets it to production safely.**
+**Ask for a change in plain words. See what customers would notice. Release it, and take it back if it goes wrong.**
 
-Claude and Codex can write a 2,000-line change in minutes. Working out whether it is safe to ship still takes a person, and reading the diff is a poor way to do it. Verbier runs the new version next to the live one, shows you what actually behaves differently, and moves one tested package through dev, staging and prod.
+**[Try it in your browser](https://pantalldev.github.io/verbier/)** (a recorded run on a sample shop, nothing to install)
+
+AI can write code in minutes. Knowing whether that code is safe to release still takes someone who can read it. Verbier runs the new version next to the live one and shows what actually behaves differently, so the person who asked for a change can be the one who approves it. Engineers get the full evidence one tab away: the code, the test output, the lines that never ran and the exact requests.
+
+## What you do
+
+1. **Ask.** “Offer free shipping in the US on orders over $50.” Claude writes it. If the request could mean different things, Claude asks instead of guessing.
+2. **Look.** Each difference is a sentence, such as *Shipping becomes $0.00, only seen when country is US and subtotal is $68.00*, with an example of today and after. You say whether each one is right.
+3. **Try it.** Use today’s version and the new one side by side, on throwaway data.
+4. **Ask about it.** Claude answers from the code and the findings. It can’t approve anything.
+5. **Release.** It goes to 5% of customers, then 50%, then everyone, and comes back by itself if it starts failing. You can undo it afterwards with one button.
 
 ## Run it
 
 [![Checks](https://github.com/pantalldev/verbier/actions/workflows/checks.yml/badge.svg)](https://github.com/pantalldev/verbier/actions/workflows/checks.yml)
 
-Needs a Mac with Node 22.12 or newer and Git. No keys or Docker. “Fix with Claude” uses your own Claude Code login.
+Needs a Mac with Node 22.12 or newer and Git. No keys or Docker. Anything Claude does uses your own Claude Code login.
 
 ```bash
 npm install
@@ -19,10 +29,10 @@ npm run reset    # start the demo again (stop Verbier first)
 npm run add -- ../my-app my-guide   # bring in a real project; the original is only read
 ```
 
-## What happens to a change
+## What Verbier does with a change
 
 1. **Dev.** The branch is combined with what is live, packaged once, and has to pass its own tests.
-2. **Compare.** The live version and the new one answer the same 200 recorded requests. Differences are grouped, and where one simple rule explains a group, Verbier says so: *tax drops to zero when the subtotal is $1,238.00 or more.*
+2. **Compare.** The live version and the new one answer the same 200 recorded requests. Differences are grouped, and where one simple rule explains a group, Verbier says so: *tax becomes $0.00, only seen when the subtotal is $1,238.00 or more.* It describes the requests it replayed, so the real cutoff may be lower.
 3. **Undo check.** The old version is run against data the new one has already changed. If it breaks, the change can't be undone, and it isn't allowed into prod.
 4. **Staging.** The exact package that was tested runs with staging settings.
 5. **Prod.** It goes to 5% of visitors, then 50%, then everyone. If it fails more often than the live version, it is undone automatically.
@@ -36,7 +46,7 @@ npm run add -- ../my-app my-guide   # bring in a real project; the original is o
 
 ## With containers and GitOps
 
-**[See it running](https://pantalldev.github.io/verbier/)**
+**[See the results](https://pantalldev.github.io/verbier/#/github)**
 
 The local version runs everything on one Mac. The GitHub version uses three repositories: Verbier decides whether an image is safe, [corner-shop](https://github.com/pantalldev/corner-shop) is a service, and [verbier-deploy](https://github.com/pantalldev/verbier-deploy) says what runs in dev, staging and production.
 
@@ -65,9 +75,15 @@ The problems were planted to show each check working, so this table is a demonst
 
 [json-server 0.9.0](https://github.com/pantalldev/verbier-json-server) shipped with three bugs that users reported. Replaying the examples from the previous version's README, Verbier would have blocked the release. It caught one of the three bugs and missed two that no example touched.
 
+[Prism 4.6.0](https://github.com/pantalldev/verbier-prism) shipped with a bug that users reported. Verbier missed it. The examples in Prism’s own docs showed no differences, and with 60 more requests suggested by Claude, Verbier stopped the release for a different change, one that was deliberate.
+
+So a comparison is only as good as the requests it replays. A clean result means nothing you replayed changed. It doesn’t mean there is no bug.
+
 ## Decisions worth explaining
 
-- **Evidence, not opinion.** Claude writes fixes, but no AI decides whether they are safe. Every finding comes from running the code.
+- **Evidence, not opinion.** Claude writes changes and answers questions, but no AI decides whether a change is safe. Every finding comes from running the code.
+- **Plain words are written by code, not by AI.** The sentence for each difference is built from the replies themselves, so it can’t be a summary that got it wrong.
+- **The public demo is a recording of the real thing.** `npm run demo` runs the sample shop through real checks, real Claude replies and real rollouts, and saves them. The browser replays them under the same release rules (`gates.ts`). Claude’s working time is shortened.
 - **A change can't rewrite its own exam.** The recorded requests and risk rules come from the live version.
 - **Apps are boxed in.** Each one can read its own code and write its own data. It can't reach the internet, your files or other programs. `isolate.ts` is the only file that knows how, and `images.ts` does the same job with containers.
 - **What was tested is what runs.** Packages are fingerprinted, and one that has been altered is refused.
@@ -88,4 +104,4 @@ The problems were planted to show each check working, so this table is a demonst
 
 ## Layout
 
-`server/engine.ts` runs the pipeline, `compare.ts` finds and explains differences, `router.ts` splits traffic, `coverage.ts` finds untested lines, `images.ts` compares container images, `record.ts` saves results for the public page, `sample/` is a copy of the shop for the local demo and tests, and `web/` is the interface.
+`server/engine.ts` runs the pipeline, `gates.ts` holds the release rules, `compare.ts` finds and explains differences, `router.ts` splits traffic, `coverage.ts` finds untested lines, `images.ts` compares container images, `record.ts` saves results for the public page, `sample/` is the shop used by the local demo and tests (like `corner-shop`, with a storefront), `demo.ts` records the public demo, and `web/` is the interface.

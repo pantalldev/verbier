@@ -64,7 +64,7 @@ main > section { margin-top: 28px; } main > .row { margin-top: 12px; }
 .stages span { color: var(--soft); }
 .stages .good { border-top-color: var(--good); color: inherit; } .stages .bad { border-top-color: var(--bad); color: inherit; } .stages .bad span { color: var(--bad); }
 main > .action { display: grid; gap: 14px; margin-top: 16px; padding: 16px 18px; background: var(--ground); border-radius: 3px; }
-.action p { max-width: 80ch; } .action > .row > button { padding: 7px 14px; }
+.action p { max-width: 80ch; white-space: pre-line; } .action > .row > button { padding: 7px 14px; }
 .action label { display: block; margin-bottom: 4px; } .action form .row { margin-top: 8px; }
 
 .tabs { display: flex; gap: 20px; margin-top: 24px; border-bottom: 1px solid var(--line); }
@@ -127,3 +127,4 @@ section > .row, section > form { margin-top: 8px; } section > form + p { margin-
   .answers tr { display: grid; grid-template-columns: 1fr auto; padding: 8px 0; border-bottom: 1px solid var(--line); } .answers th, .answers td, .answers td:nth-child(2) { width: auto; padding: 0 8px 0 0; border: 0; } .answers td:last-child { grid-column: 1 / -1; }
 }
 .row:empty { display: none; }
+.notice { padding: 8px 24px; background: var(--ground); border-bottom: 1px solid var(--line); } .request h2 { margin: 0; }

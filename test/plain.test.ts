@@ -15,6 +15,10 @@ test('each kind of difference is said in words anyone can follow', () => {
   assert.equal(headline(one({ a: 1 }, { error: 'x' }, 500)), 'Something that works today would crash');
   assert.equal(headline(one({ a: 1 }, { error: 'x' }, 400)), 'Something that works today would be refused');
   assert.equal(headline(one('<html><p>Old words</p>', '<html><p>New words</p>')), 'The page says “New words” instead of “Old words”');
+  const page = (words: string, script: string) => `<html><p>${words}</p><script>${script}</script>`;
+  assert.equal(headline(one(page('Hi', 'a()'), page('Hi', 'b()'))), 'The page does something different when someone uses it');
+  assert.match(one(page('Hi', 'a()'), page('Hello', 'b()')).fields[0].after, /^Hello\n\(What the page does/, 'a script change is not hidden by a wording change');
+  assert.doesNotMatch(one(page('Hi', 'a()'), page('Hello', 'a()')).fields[0].after, /when used/);
   assert.equal(reach(one({ shipping: 1900 }, { shipping: 3400 })), 'Seen in 1 of 1 test requests. Added up, that is $15.00 more shipping.');
 });
 

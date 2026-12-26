@@ -24,7 +24,7 @@ export function Environments({ state, act, busy }: { state: State; act: Act; bus
             <tr><th scope="row">Previous version</th><td>{previous ? <>{previous.title} <code>{short(previous.digest)}</code></> : 'None'}</td><td></td></tr>
             <tr><th scope="row">Settings</th><td><code>{prod.settings.join(', ') || 'None'}</code></td><td><code>{staging.settings.join(', ') || 'None'}</code></td></tr>
             <tr><th scope="row">Process</th><td className={prod.running ? '' : 'bad'}>{prod.running ? 'Running' : 'Stopped'}</td><td className={staging.running ? '' : 'bad'}>{staging.running ? 'Running' : 'Stopped'}</td></tr>
-            <tr><th scope="row">Address</th><td>{open(prod.port)}</td><td>{open(staging.port)}</td></tr>
+            {!state.demo && <tr><th scope="row">Address</th><td>{open(prod.port)}</td><td>{open(staging.port)}</td></tr>}
           </tbody>
         </table>
       </div>
@@ -57,7 +57,7 @@ export function Environments({ state, act, busy }: { state: State; act: Act; bus
           ))}
         </svg>
         <p className="legend"><i className="current" />Current<i className="new" />New<i className="failed" />Errors</p>
-        <label className="switch"><input type="checkbox" checked={state.traffic} onChange={(e) => act('traffic', { on: e.target.checked })} />Simulated visitors</label>
+        {!state.demo && <label className="switch"><input type="checkbox" checked={state.traffic} onChange={(e) => act('traffic', { on: e.target.checked })} />Simulated visitors</label>}
         <p className="soft">Rollouts go 5%, 50%, 100%, with at least 30 requests on the new version at each step. A rollout is reverted when the new version has 2 or more errors and its error rate is over 2 points above the current version.</p>
       </section>
 

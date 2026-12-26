@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { Difference } from './Difference.tsx';
-import type { Act, Item, State } from './live.ts';
+import { backend, type Act, type Item, type State } from './live.ts';
 import { answers } from './plain.ts';
 import { percent, short, standing, time, undecided } from './status.ts';
 
@@ -9,7 +9,7 @@ type Tone = 'good' | 'warn' | 'bad' | '';
 
 function Code({ url }: { url: string }) {
   const [code, setCode] = useState<string | null>(null);
-  useEffect(() => { void fetch(url).then((r) => r.json()).then((r) => setCode(r.code)); }, [url]);
+  useEffect(() => { void backend.get(url).then((r) => setCode(r.code)); }, [url]);
   return <pre className="code">{code === null ? 'Loading…' : code.split('\n').map((l, i) => <span key={i} className={/^\+(?!\+\+)/.test(l) ? 'add' : /^-(?!--)/.test(l) ? 'cut' : /^(diff|@@)/.test(l) ? 'at' : ''}>{l || ' '}</span>)}</pre>;
 }
 
@@ -60,11 +60,13 @@ function Trial({ change: c, state, act, busy }: Props) {
   if (!trial) return null;
   return (
     <section className="trial">
-      <div className="row"><h2>Try it</h2><p className="soft">Two private copies on fresh data. Do the same thing in both. Orders here aren’t real, and both close at {new Date(trial.until).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}.</p>
+      <div className="row"><h2>Try it</h2>{state.demo ? <p className="soft">Do the same thing in both. The prices are the ones each version really gave, for quantities from 1 to 5.</p> : <p className="soft">Two private copies on fresh data. Do the same thing in both. Orders here aren’t real, and both close at {new Date(trial.until).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}.</p>}
         <button disabled={busy} onClick={() => act(`change/${encodeURIComponent(c.id)}/try`, { on: false })}>Close</button></div>
       <div className="sides">
         {(['before', 'after'] as const).map((side) => {
           const url = `http://127.0.0.1:${trial[side]}/`, name = side === 'before' ? 'Today' : 'With this change';
+          const page = backend.trial?.(c.id, side);
+          if (page !== undefined) return <figure key={side}><figcaption><b>{name}</b></figcaption><iframe title={name} srcDoc={page} sandbox="allow-scripts allow-forms" /></figure>;
           return <figure key={side}><figcaption><b>{name}</b> <a href={url} target="_blank" rel="noreferrer">Open in a tab<span className="sr">: {name}</span></a></figcaption><iframe title={name} src={url} sandbox="allow-scripts allow-forms allow-same-origin allow-popups" /></figure>;
         })}
       </div>
@@ -80,11 +82,11 @@ function Ask({ change: c, state, act, busy }: Props) {
     <section>
       <h2>Ask about this change</h2>
       {all.length > 0 && <dl className="asked" aria-live="polite">{all.map((a) => <div key={a.at}><dt>{a.question}</dt><dd className={a.failed ? 'bad' : a.answer ? '' : 'soft'}>{a.failed && 'Claude couldn’t answer: '}{a.answer ?? 'Claude is reading the code and the findings…'}</dd></div>)}</dl>}
-      {!all.length && <div className="row">{['What would a customer notice?', 'What is the worst that could happen?', 'What should I try before releasing it?'].map((q) => <button key={q} disabled={busy} onClick={() => send(q)}>{q}</button>)}</div>}
-      <form onSubmit={(e) => { e.preventDefault(); send(question); }}>
+      {(!all.length || state.demo) && <div className="row">{['What would a customer notice?', 'What is the worst that could happen?', 'What should I try before releasing it?'].filter((q) => !all.some((a) => a.question === q)).map((q) => <button key={q} disabled={busy || waiting} onClick={() => send(q)}>{q}</button>)}</div>}
+      {!state.demo && <form onSubmit={(e) => { e.preventDefault(); send(question); }}>
         <label htmlFor="question" className="sr">Your question</label>
         <div className="row"><input id="question" value={question} placeholder="Type a question" onChange={(e) => setQuestion(e.target.value)} /><button disabled={busy || waiting || question.trim().length < 3}>Ask Claude</button></div>
-      </form>
+      </form>}
       <p className="soft">Claude reads the code and the findings on this page. It can be wrong, and it can’t approve anything.</p>
     </section>
   );
@@ -143,11 +145,11 @@ export function ChangePage({ change: c, state, act, busy }: Props) {
         {s.next === 'setting' && missing.flatMap((b) => b.settings!.map((k) => <Setting key={b.gate + k} env={b.gate} name={k} act={act} busy={busy} />))}
         {form ? (
           <form onSubmit={(e) => { e.preventDefault(); setWriting(false); void act(`${me}/fix`, { note }).then((ok) => ok && setNote('')); }}>
-            <label htmlFor="note">{s.next === 'reply' ? 'Your answer' : 'Anything Claude should know? It already gets everything on this page.'}</label>
-            <textarea id="note" rows={3} autoFocus={writing} value={note} onChange={(e) => setNote(e.target.value)} />
-            <div className="row"><button className="primary" disabled={busy || (s.next === 'reply' && note.trim().length < 2)}>{s.next === 'reply' ? 'Send to Claude' : 'Ask Claude to fix it'}</button>
+            {(!state.demo || s.next === 'reply') && <><label htmlFor="note">{s.next === 'reply' ? 'Your answer' : 'Anything Claude should know? It already gets everything on this page.'}</label>
+            <textarea id="note" rows={3} autoFocus={writing} readOnly={!!state.demo} value={note || (state.demo?.replies[c.id] ?? '')} onChange={(e) => setNote(e.target.value)} /></>}
+            <div className="row"><button className="primary" disabled={busy || (s.next === 'reply' && !state.demo && note.trim().length < 2)}>{s.next === 'reply' ? 'Send to Claude' : 'Ask Claude to fix it'}</button>
               {s.next !== 'reply' && <button type="button" onClick={() => setWriting(false)}>Cancel</button>}
-              {['ready', 'failed', 'undone'].includes(c.status) && <button type="button" disabled={busy} onClick={() => { setWriting(false); void act(`${me}/back`, { note }); }}>Send back to the author instead</button>}</div>
+              {!state.demo && ['ready', 'failed', 'undone'].includes(c.status) && <button type="button" disabled={busy} onClick={() => { setWriting(false); void act(`${me}/back`, { note }); }}>Send back to the author instead</button>}</div>
           </form>
         ) : undoing && previous ? (
           <div className="row"><span>Every customer goes back to “{previous.title}”.</span><button className="danger" disabled={busy} onClick={() => { setUndoing(false); void act('undo'); }}>Undo this release</button><button onClick={() => setUndoing(false)}>Cancel</button></div>
@@ -157,8 +159,8 @@ export function ChangePage({ change: c, state, act, busy }: Props) {
             {s.next === 'release' && <button className="primary" disabled={busy} onClick={() => act(`${me}/ship`)}>Release to customers</button>}
             {canStage && <button className={s.next === 'staging' ? 'primary' : ''} disabled={busy} onClick={() => act(`${me}/staging`)}>Put on staging</button>}
             {r && !released && !rolling && !state.trials[c.id] && <button disabled={busy} onClick={() => act(`${me}/try`)}>Try it</button>}
-            {inStaging && !released && <a href={`http://localhost:${staging.port}/`} target="_blank" rel="noreferrer">Open staging</a>}
-            {released && <a href={`http://localhost:${prod.port}/`} target="_blank" rel="noreferrer">Open the live site</a>}
+            {!state.demo && inStaging && !released && <a href={`http://localhost:${staging.port}/`} target="_blank" rel="noreferrer">Open staging</a>}
+            {!state.demo && released && <a href={`http://localhost:${prod.port}/`} target="_blank" rel="noreferrer">Open the live site</a>}
             {rolling && <button className="danger" disabled={busy} onClick={() => act('undo')}>Stop and take it back</button>}
             {previous && <button disabled={busy} onClick={() => setUndoing(true)}>Undo this release</button>}
             {canFix && s.next !== 'fix' && <button onClick={() => setWriting(true)}>Ask for something different</button>}
@@ -190,7 +192,7 @@ export function ChangePage({ change: c, state, act, busy }: Props) {
         </>
       )}
       {tab === 'evidence' && <section><p className="meta">Branch <code>{c.id}</code>, commit <code>{short(c.head)}</code>, by {c.author}{c.attempts > 0 && `, ${c.attempts} ${c.attempts === 1 ? 'fix' : 'fixes'} requested from Claude`}. Updated {time(c.updated)}.</p><Checks change={c} /></section>}
-      {tab === 'code' && r && <Code key={r.sha} url={`/api/${state.project}/${me}/code`} />}
+      {tab === 'code' && r && <Code key={r.sha} url={`${state.project}/${me}/code`} />}
       {tab === 'history' && <table className="log"><tbody>{state.events.filter((e) => e.change === c.id).map((e, i) => <tr key={i}><td>{time(e.at)}</td><td className={e.tone === 'bad' ? 'bad' : ''}>{e.text}</td></tr>)}</tbody></table>}
     </main>
   );

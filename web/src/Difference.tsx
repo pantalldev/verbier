@@ -1,12 +1,12 @@
 import { useEffect, useState } from 'react';
 import type { Difference as Diff } from '../../server/compare.ts';
-import type { Act, Item } from './live.ts';
+import { backend, type Act, type Item } from './live.ts';
 import { headline, label, reach, sent } from './plain.ts';
 
 /** Marks the words that changed, so nobody has to play spot the difference. */
 function marked(html: string, changed: string): string {
   const start = Math.max(html.search(/<\/head>|<\/style>|<body/i), 0);
-  return changed.split('\n').filter((l) => l.length > 2 && !/^(\(nothing\)|Same words)/.test(l)).slice(0, 20).reduce((page, line) => {
+  return changed.split('\n').filter((l) => l.length > 2 && !/^(\(nothing\)|\(What the page does|Same words)/.test(l)).slice(0, 20).reduce((page, line) => {
     const safe = line.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
     const at = [safe, line].map((l) => page.indexOf(l, start)).find((i) => i >= 0);
     return at === undefined ? page : `${page.slice(0, at)}<mark style="background:#ffe08a;color:#1b2026">${page.slice(at, at + safe.length)}</mark>${page.slice(at + safe.length)}`;
@@ -15,7 +15,7 @@ function marked(html: string, changed: string): string {
 
 function Pages({ url, words }: { url: string; words: { before: string; after: string } }) {
   const [pages, setPages] = useState<{ before: string; after: string } | null>(null);
-  useEffect(() => { void fetch(url).then((r) => r.json()).then(setPages); }, [url]);
+  useEffect(() => { void backend.get(url).then(setPages); }, [url]);
   if (!pages) return null;
   return (
     <div className="pages">
@@ -71,7 +71,7 @@ export function Difference({ d, change: c, project, act, busy, base = 'Today' }:
         </form>
       )}
       {decision?.why && <p>Reason given: {decision.why}</p>}
-      {c && d.page !== null && <Pages url={`/api/${project}/${path}/page/${d.page}`} words={d.fields.find((f) => f.field === 'page') ?? { before: '', after: '' }} />}
+      {c && d.page !== null && <Pages url={`${project}/${path}/page/${d.page}`} words={d.fields.find((f) => f.field === 'page') ?? { before: '', after: '' }} />}
       {example.length > 0 && <p className="sent"><span className="soft">For example, with</span> {example.map(([k, v]) => <span key={k}>{k} <b>{v}</b></span>)}</p>}
       <table>
         <thead><tr><th scope="col"><span className="sr">What</span></th><th scope="col">{base}</th><th scope="col">With this change</th></tr></thead>

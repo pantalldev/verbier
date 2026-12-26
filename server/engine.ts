@@ -7,6 +7,7 @@ import { compare, replay, type Difference } from './compare.ts';
 import { untestedLines } from './coverage.ts';
 import { runClaude } from './claude.ts';
 import { claude, fixBranch, type Fixer } from './fix.ts';
+import { blockers } from './gates.ts';
 import { combine, git } from './git.ts';
 import { Router } from './router.ts';
 import { runTests, start, stopLeftover, type Running } from './runner.ts';
@@ -15,7 +16,7 @@ import { Store } from './store.ts';
 import type { Answer, Blocker, Change, Decision, EnvName, EnvState, Event, Lesson, Release, Report, Risk, Step, Trial } from './types.ts';
 
 /** Raise this whenever the shape of a report changes. */
-const FORMAT = 9;
+const FORMAT = 10;
 
 export type Options = {
   data: string; repo: string;
@@ -95,25 +96,9 @@ export class Engine extends EventEmitter {
   settings(): Record<EnvName, Record<string, string>> { return JSON.parse(readFileSync(this.#settingsFile, 'utf8')); }
 
   blockers(c: Change): Blocker[] {
-    const out: Blocker[] = [];
-    const r = c.report;
-    if (c.problem) out.push({ gate: 'staging', kind: 'failed', text: c.problem });
-    if (c.status === 'undone') out.push({ gate: 'prod', kind: 'undone', text: 'Rolled back after errors in production. A new version is required.' });
-    if (c.status === 'fixing') out.push({ gate: 'staging', kind: 'sent_back', text: c.progress ?? 'Claude is working on it.' });
-    if (c.status === 'sent_back') out.push({ gate: 'staging', kind: 'sent_back', text: 'Returned to the author. A new version is required.' });
-    if (!r) return out;
-    const settings = this.settings();
-    for (const gate of ['staging', 'prod'] as const) {
-      const missing = r.settings.filter((s) => !settings[gate][s]);
-      if (missing.length) out.push({ gate, kind: 'setting', settings: missing, text: `${gate === 'prod' ? 'Production' : 'Staging'} is missing ${missing.join(', ')}.` });
-    }
-    if (!r.undo.safe) out.push({ gate: 'prod', kind: 'undo', text: r.undo.note });
-    const wrong = r.differences.filter((d) => c.decisions[d.key]?.verdict === 'wrong').length;
-    const open = r.simpleOnly ? [] : r.differences.filter((d) => !c.decisions[d.key]);
-    if (wrong) out.push({ gate: 'prod', kind: 'wrong', text: `${wrong === 1 ? 'One difference was' : `${wrong} differences were`} rejected.` });
-    if (open.length) out.push({ gate: 'prod', kind: 'decide', text: `${open.length === 1 ? 'One difference needs' : `${open.length} differences need`} a decision.` });
-    if (this.env('staging')?.live.sha !== r.sha) out.push({ gate: 'prod', kind: 'staging', text: 'It must be deployed to staging first.' });
-    return out;
+    const { staging, prod } = this.settings();
+    const set = (values: Record<string, string>) => Object.keys(values).filter((k) => values[k]);
+    return blockers(c, { staging: set(staging), prod: set(prod) }, this.env('staging')?.live.sha);
   }
 
   snapshot() {
