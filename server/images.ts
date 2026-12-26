@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { appendFileSync } from 'node:fs';
+import { appendFileSync, writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { parseArgs, promisify } from 'node:util';
 import type { AppConfig } from './build.ts';
@@ -43,12 +43,12 @@ export async function inspect(live: string, next: string, provided: string[]): P
     const differences = compare(requests, was, now, rules.ignore, rules.money, rules.ignoreText);
 
     // A rollback runs the live image on data the new one has already changed.
-    let undo = { safe: true, note: 'The live image works on data written by the new one.' };
+    let undo = { safe: true, note: 'The current version works on data written by the new one.' };
     try {
       const old = await launch(live, volumes[1], settings);
       const broken = (await replay(old.base, requests)).filter((r) => r.status >= 500 || r.status === 0).length;
-      if (broken) undo = { safe: false, note: `After this change, ${broken} of ${requests.length} requests fail on the live image.` };
-    } catch { undo = { safe: false, note: 'After this change, the live image does not start.' }; }
+      if (broken) undo = { safe: false, note: `After this change, ${broken} of ${requests.length} requests fail on the current version.` };
+    } catch { undo = { safe: false, note: 'After this change, the current version does not start.' }; }
 
     const missing = wants.settings.filter((s) => !provided.includes(s));
     const blocked = [
@@ -71,23 +71,24 @@ export function markdown(live: string, next: string, v: Verdict): string {
   return [
     `## ${v.blocked.length ? 'Blocked' : 'No blockers'}`, '',
     ...v.blocked.map((b) => `- ${b}`), ...(v.blocked.length ? [''] : []),
-    '| | |', '|---|---|', `| Live image | \`${live}\` |`, `| New image | \`${next}\` |`,
+    '| | |', '|---|---|', `| Current image | \`${live}\` |`, `| New image | \`${next}\` |`,
     `| Requests replayed | ${v.replayed}: ${v.replayed - changed} identical, ${changed} different |`,
     `| Rollback | ${v.undo.safe ? 'Safe' : 'Unsafe'}. ${v.undo.note} |`, `| Settings | ${v.missing.length ? `Missing: ${v.missing.join(', ')}` : 'Complete'} |`, '',
     ...v.differences.flatMap((d) => [
       `### ${d.serious ? 'Critical: ' : ''}${d.title}`, '', `${d.when ? `When ${d.when}. ` : ''}Seen in ${d.count} of ${d.total} requests.`, '',
-      '| Field | Live | New |', '|---|---|---|', ...d.fields.map((f) => `| ${f.field} | ${cell(f.before)} | ${cell(f.after)} |`), '',
+      '| Field | Current | New |', '|---|---|---|', ...d.fields.map((f) => `| ${f.field} | ${cell(f.before)} | ${cell(f.after)} |`), '',
       ...(d.impact.length ? [`Total effect: ${d.impact.map((i) => `${i.change} ${i.field}`).join(', ')}.`, ''] : []),
     ]),
   ].join('\n');
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const { values } = parseArgs({ options: { live: { type: 'string' }, next: { type: 'string' }, settings: { type: 'string', default: '' } } });
-  if (!values.live || !values.next) throw new Error('Usage: npm run images -- --live <image> --next <image> [--settings A,B]');
+  const { values } = parseArgs({ options: { live: { type: 'string' }, next: { type: 'string' }, settings: { type: 'string', default: '' }, against: { type: 'string', default: 'production' }, json: { type: 'string' } } });
+  if (!values.live || !values.next) throw new Error('Usage: npm run images -- --live <image> --next <image> [--settings A,B] [--against <environment>] [--json <file>]');
   const verdict = await inspect(values.live, values.next, values.settings.split(',').filter(Boolean));
   const text = markdown(values.live, values.next, verdict);
   console.log(text);
+  if (values.json) writeFileSync(values.json, JSON.stringify({ against: values.against, live: values.live, next: values.next, ...verdict }));
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${text}\n`);
   process.exitCode = verdict.blocked.length ? 1 : 0;
 }

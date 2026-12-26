@@ -24,16 +24,16 @@ function short(text: string) {
   return lines.length <= 6 ? text : `${lines.slice(0, 5).join('\n')}\n… and ${lines.length - 5} more`;
 }
 
-export function Difference({ d, change: c, project, act, busy }: { d: Diff; change: Item; project: string; act: Act; busy: boolean }) {
-  const path = `change/${encodeURIComponent(c.id)}`;
-  const decision = c.decisions[d.key];
+export function Difference({ d, change: c, project, act, busy, base = 'Production' }: { d: Diff; change?: Item; project?: string; act?: Act; busy?: boolean; base?: string }) {
+  const path = `change/${encodeURIComponent(c?.id ?? '')}`;
+  const decision = c?.decisions[d.key];
   const [why, setWhy] = useState('');
   const [asking, setAsking] = useState(false);
-  const decide = (verdict: 'expected' | 'wrong' | null) => act(`${path}/decide`, { key: d.key, verdict, why }).then(() => setAsking(false));
+  const decide = (verdict: 'expected' | 'wrong' | null) => act?.(`${path}/decide`, { key: d.key, verdict, why }).then(() => setAsking(false));
   const example = d.example.body === undefined ? '' : typeof d.example.body === 'string' ? d.example.body : JSON.stringify(d.example.body);
 
   const answer = decision?.verdict;
-  const open = c.status === 'ready' && !c.report?.simpleOnly;
+  const open = c?.status === 'ready' && !c.report?.simpleOnly;
   return (
     <article className={`diff ${d.serious && answer !== 'expected' ? 'serious' : ''}`}>
       <header>
@@ -59,9 +59,9 @@ export function Difference({ d, change: c, project, act, busy }: { d: Diff; chan
         </form>
       )}
       {decision?.why && <p>Approved: {decision.why}</p>}
-      {d.page !== null && <Pages url={`/api/${project}/${path}/page/${d.page}`} />}
+      {c && d.page !== null && <Pages url={`/api/${project}/${path}/page/${d.page}`} />}
       <table>
-        <thead><tr><th scope="col">{d.page !== null ? 'Text' : 'Example'}</th><th scope="col">Production</th><th scope="col">This change</th>{d.impact.length > 0 && <th scope="col">Sum over {d.count} requests</th>}</tr></thead>
+        <thead><tr><th scope="col">{d.page !== null ? 'Text' : 'Example'}</th><th scope="col">{base}</th><th scope="col">This change</th>{d.impact.length > 0 && <th scope="col">Sum over {d.count} requests</th>}</tr></thead>
         <tbody>{d.fields.map((f) => <tr key={f.field}><th scope="row"><code>{f.field}</code></th><td>{short(f.before)}</td><td>{short(f.after)}</td>{d.impact.length > 0 && <td>{d.impact.find((i) => i.field === f.field)?.change ?? ''}</td>}</tr>)}</tbody>
       </table>
       <details><summary>Example request</summary><pre>{d.example.method} {d.example.path}{'\n'}{example.length > 600 ? `${example.slice(0, 600)}…` : example}</pre></details>

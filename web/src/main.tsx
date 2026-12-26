@@ -4,6 +4,7 @@ import '@fontsource/ibm-plex-sans/600.css';
 import '@fontsource/ibm-plex-mono/400.css';
 import { createRoot } from 'react-dom/client';
 import { App } from './App.tsx';
+import { PublicSite } from './Pipeline.tsx';
 import './style.css';
 
-createRoot(document.getElementById('root')!).render(<App />);
+createRoot(document.getElementById('root')!).render(import.meta.env.MODE === 'pages' ? <PublicSite /> : <App />);

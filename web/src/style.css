@@ -100,3 +100,10 @@ main > .action { display: grid; gap: 12px; margin-top: 16px; }
   .diff header { flex-direction: column; } .diff th:first-child { width: 72px; } .pages { grid-template-columns: 1fr; }
 }
 @media (max-width: 640px) { .diff thead th { white-space: normal; } .diff th, .diff td { padding-right: 8px; } }
+.lede, .note { max-width: 80ch; } .lede { margin-top: 6px; color: var(--soft); } .note { margin-top: 10px; }
+.says { max-width: 80ch; white-space: pre-line; } .source { margin-left: auto; }
+.stages.three { grid-template-columns: repeat(3, 1fr); } .stages.two { grid-template-columns: repeat(2, 1fr); }
+.button { padding: 5px 12px; border: 1px solid var(--strong); border-radius: 3px; color: var(--ink); text-decoration: none; } .button:hover { border-color: var(--ink); }
+.button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 500; }
+pre.plain { padding: 0; margin: 0; background: none; }
+@media (max-width: 640px) { .stages.three { grid-template-columns: 1fr; } .stages.three li + li { border-left: 0; } }

@@ -69,7 +69,7 @@ const server = createServer(async (req, res) => {
     if (what === 'page') return json(200, Object.fromEntries((['before', 'after'] as const).map((side) => [side, find(id).engine.page(decodeURIComponent(change), Number(n), side) ?? ''])));
     const file = join(web, normalize(path === '/' ? '/index.html' : path));
     if (!file.startsWith(web) || !existsSync(file) || !extname(file)) return void res.writeHead(404).end('Not found');
-    res.writeHead(200, { 'content-type': types[extname(file)] ?? 'application/octet-stream', 'content-security-policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'" }).end(readFileSync(file));
+    res.writeHead(200, { 'content-type': types[extname(file)] ?? 'application/octet-stream', 'content-security-policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://raw.githubusercontent.com; frame-ancestors 'none'" }).end(readFileSync(file));
   } catch (err) {
     if (err instanceof Refused) return json(409, { error: err.message });
     console.error(err);

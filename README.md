@@ -36,13 +36,15 @@ npm run add -- ../my-app my-guide   # bring in a real project; the original is o
 
 ## With containers and GitOps
 
-The local version runs everything on one Mac. For real deployments, Verbier decides whether an image is safe and [verbier-deploy](https://github.com/pantalldev/verbier-deploy) decides what runs:
+**[See it running](https://pantalldev.github.io/verbier/)**
 
-1. `npm run images -- --live <image> --next <image> --settings A,B` starts both images with no internet access, a read-only filesystem and memory limits, then runs the same comparison and rollback check. It exits with an error if something should block the release.
-2. A release is a pull request that changes one image digest in `verbier-deploy`.
-3. Argo CD deploys what is in Git. Argo Rollouts moves traffic over gradually and stops if requests fail.
+The local version runs everything on one Mac. The GitHub version uses three repositories: Verbier decides whether an image is safe, [corner-shop](https://github.com/pantalldev/corner-shop) is a service, and [verbier-deploy](https://github.com/pantalldev/verbier-deploy) says what runs in dev, staging and production.
 
-GitHub Actions runs this against the live shop image and all six changes below. It needs Linux and Docker. It doesn't measure untested lines yet; the local version does.
+1. **Code.** A pull request in `corner-shop` is compared with `main`. Verbier starts both images with no internet access, a read-only filesystem and memory limits, replays the same requests, and checks that a rollback would work and that production has every setting.
+2. **Dev.** Merged code is built once and dev picks up the image automatically.
+3. **Staging, then production.** Each is a pull request that copies one image digest from the environment before it. Argo CD and Argo Rollouts rehearse the release in a temporary cluster, sending requests to the new version and going back if they fail.
+
+`npm run images -- --live <image> --next <image> --settings A,B` runs the comparison by hand. It needs Linux and Docker, and doesn't measure untested lines yet; the local version does.
 
 ## The demo
 
@@ -82,4 +84,4 @@ The problems were planted to show each check working, so this table is a demonst
 
 ## Layout
 
-`server/engine.ts` runs the pipeline, `compare.ts` finds and explains differences, `router.ts` splits traffic, `coverage.ts` finds untested lines, `sample/` is the shop and its changes, and `web/` is the interface.
+`server/engine.ts` runs the pipeline, `compare.ts` finds and explains differences, `router.ts` splits traffic, `coverage.ts` finds untested lines, `images.ts` compares container images, `record.ts` saves results for the public page, `sample/` is a copy of the shop for the local demo and tests, and `web/` is the interface.

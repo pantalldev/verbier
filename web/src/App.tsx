@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { ChangePage } from './Change.tsx';
 import { Environments } from './Environments.tsx';
+import { Pipeline } from './Pipeline.tsx';
 import { post, useLive, type State } from './live.ts';
 import { GROUPS, short, standing, time, type Group } from './status.ts';
 
@@ -65,7 +66,7 @@ export function App() {
   };
 
   if (!state) return <p className="soft wait">{connected ? 'Loading…' : 'Connecting to the Verbier server…'}</p>;
-  const environments = hash === '/environments';
+  const environments = hash === '/environments', pipeline = hash.startsWith('/github');
   const change = state.changes.find((c) => c.id === decodeURIComponent(hash));
 
   return (
@@ -77,13 +78,15 @@ export function App() {
           {state.projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
         </select>
         <nav aria-label="Pages">
-          <a href="#" aria-current={!environments ? 'page' : undefined}>Changes</a>
+          <a href="#" aria-current={!environments && !pipeline ? 'page' : undefined}>Changes</a>
           <a href="#/environments" aria-current={environments ? 'page' : undefined}>Environments</a>
+          <a href="#/github" aria-current={pipeline ? 'page' : undefined}>GitHub pipeline</a>
         </nav>
         {!connected && <span className="bad">Reconnecting…</span>}
       </header>
       {error && <p className="error" role="alert">{error}</p>}
-      {environments ? <Environments state={state} act={act} busy={busy} />
+      {pipeline ? <Pipeline path={hash.slice('/github/'.length)} root="#/github" />
+        : environments ? <Environments state={state} act={act} busy={busy} />
         : change ? <ChangePage key={`${state.project}/${change.id}`} change={change} state={state} act={act} busy={busy} />
         : <List state={state} />}
     </>
