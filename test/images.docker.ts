@@ -49,3 +49,11 @@ test('the blank postcode crash is not in the recording, so only a rollout can ca
   assert.equal(v.differences.length, 1);
   assert.deepEqual(v.blocked, []);
 });
+test('a suggested request catches the blank postcode crash before a rollout', async () => {
+  const extra = JSON.stringify([{ method: 'POST', path: '/quote', body: { items: [{ sku: 'mug', qty: 1 }], country: 'GB' }, why: 'No postcode' }]);
+  execFileSync('docker', ['build', '-q', '-t', `${name}:main-suggested`, '-'], { input: `FROM ${name}:main\nUSER root\nRUN echo '${extra}' > verbier/suggested.json\nUSER node\n` });
+  const v = await inspect(`${name}:main-suggested`, `${name}:uk-remote-shipping`, ['TAX_REGION']);
+  assert.deepEqual([v.replayed, v.suggested, v.unsteady, v.undo.safe], [201, 1, 0, true]);
+  assert.match(v.blocked.join(), /fail with a server error/);
+  assert.ok(v.differences.find((d) => d.broke)!.suggested);
+});

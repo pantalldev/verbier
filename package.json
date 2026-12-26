@@ -12,6 +12,7 @@
     "add": "node --experimental-strip-types --experimental-sqlite --no-warnings server/add.ts",
     "reset": "node --experimental-strip-types --experimental-sqlite --no-warnings server/reset.ts",
     "images": "node --experimental-strip-types --experimental-sqlite --no-warnings server/images.ts",
+    "suggest": "node --experimental-strip-types --no-warnings server/suggest.ts",
     "test:images": "node --experimental-strip-types --experimental-sqlite --no-warnings --test test/images.docker.ts",
     "typecheck": "tsc --noEmit",
     "test": "node --experimental-strip-types --experimental-sqlite --no-warnings --test test/*.test.ts"
