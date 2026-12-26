@@ -29,7 +29,7 @@ function standing(p: Pull, kind: Kind): { label: string; reason: string; tone: T
   const c = p.result?.compare, r = p.result?.rehearsal;
   if (p.state === 'MERGED') return { label: 'Merged', reason: kind === 'code' ? 'Dev picks up the new image automatically.' : 'The configuration now uses this image.', tone: 'good' };
   if (p.state === 'CLOSED') return { label: 'Closed', reason: 'Closed without merging.', tone: '' };
-  if (!p.result || p.result.head !== p.head) return { label: 'Checking', reason: 'Results for the latest commit are not in yet.', tone: '' };
+  if (!p.result || p.result.head !== p.head) return { label: 'Checking', reason: 'Results for the latest commit are not in yet. They appear here within five minutes of finishing.', tone: '' };
   if (c?.blocked.length) return { label: 'Blocked', reason: c.blocked.join(' ').replaceAll('`', ''), tone: 'bad' };
   if (r?.outcome === 'rolled_back') {
     const t = failedTest(r);
@@ -165,7 +165,7 @@ export function Pipeline({ path, root }: { path: string; root: string }) {
   const [results, setResults] = useState<{ code: Results; deploy: Results } | null>(null);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
-    const get = (repo: string): Promise<Results> => fetch(data(repo)).then((r) => { if (!r.ok) throw new Error(String(r.status)); return r.json(); });
+    const get = (repo: string): Promise<Results> => fetch(data(repo), { cache: 'no-cache' }).then((r) => { if (!r.ok) throw new Error(String(r.status)); return r.json(); });
     const load = () => Promise.all([get('corner-shop'), get('verbier-deploy')]).then(([code, deploy]) => { setResults({ code, deploy }); setFailed(false); }, () => setFailed(true));
     void load();
     const timer = setInterval(load, 60_000);
