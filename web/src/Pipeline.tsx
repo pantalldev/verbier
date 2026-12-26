@@ -122,7 +122,7 @@ function Page({ pull: p, kind, root }: { pull: Pull; kind: Kind; root: string })
     <main>
       <p className="crumb"><a href={root}>Corner Shop</a> / {kind === 'code' ? 'corner-shop' : 'verbier-deploy'} <code>#{p.number}</code></p>
       <h1>{p.title}</h1>
-      <p className="soft says">{p.says}</p>
+      <p className="soft says">{p.says.replaceAll('`', '')}</p>
       {p.result && <p className="meta">{c && image(c.next) && <>{base} <code>{image(c.live)}</code> · new <code>{image(c.next)}</code> · </>}commit <code>{p.result.head.slice(0, 7)}</code> · checked {when(p.result.at)}</p>}
       <ol className={`stages ${kind === 'code' ? 'two' : 'three'}`}>{stages.map(([title, value, tone]) => <li key={title} className={tone}><b>{title}</b><span>{value}</span></li>)}</ol>
       <section className="action">
