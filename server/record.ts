@@ -12,7 +12,7 @@ const api = <T>(path: string): T => JSON.parse(gh(['api', path]));
 const attempt = <T>(job: () => T): T | null => { try { return job(); } catch { return null; } };
 
 type Pull = { number: number; title: string; body: string; url: string; state: string; headRefOid: string; isCrossRepository: boolean };
-type Run = { id: number; html_url: string; status: string; event: string; updated_at: string };
+type Run = { id: number; html_url: string; status: string; conclusion: string; event: string; updated_at: string };
 
 const old = attempt(() => api<{ content: string; sha: string }>(`repos/${repo}/contents/results.json?ref=results`));
 const before = old && JSON.parse(Buffer.from(old.content, 'base64').toString());
@@ -21,11 +21,11 @@ function result(p: Pull) {
   const saved = before?.pulls.find((x: { number: number }) => x.number === p.number)?.result ?? null;
   const { workflow_runs: runs } = api<{ workflow_runs: Run[] }>(`repos/${repo}/actions/workflows/${workflow}/runs?head_sha=${p.headRefOid}&event=pull_request`);
   const run = runs.find((r) => r.status === 'completed');
-  if (!run || saved?.run === run.html_url && saved.at === run.updated_at) return saved;
+  if (!run || saved?.run === run.html_url && saved.at === run.updated_at && saved.conclusion) return saved;
   const dir = mkdtempSync(join(tmpdir(), 'results-'));
   attempt(() => gh(['run', 'download', String(run.id), '-R', repo, '-D', dir]));
   const read = (name: string) => { const f = join(dir, name, `${name}.json`); return existsSync(f) ? JSON.parse(readFileSync(f, 'utf8')) : null; };
-  return { head: p.headRefOid, run: run.html_url, at: run.updated_at, compare: read('compare'), rehearsal: read('rehearsal') };
+  return { head: p.headRefOid, run: run.html_url, at: run.updated_at, conclusion: run.conclusion, compare: read('compare'), rehearsal: read('rehearsal') };
 }
 
 const pulls = (JSON.parse(gh(['pr', 'list', '-R', repo, '--state', 'all', '--limit', '50', '--json', 'number,title,body,url,state,headRefOid,isCrossRepository'])) as Pull[])

@@ -13,7 +13,7 @@ type Rehearsal = {
 };
 type Pull = {
   number: number; title: string; says: string; url: string; state: 'OPEN' | 'MERGED' | 'CLOSED'; head: string;
-  result: null | { head: string; run: string; at: string; compare: (Verdict & { against: string; live: string; next: string }) | null; rehearsal: Rehearsal | null };
+  result: null | { head: string; run: string; at: string; conclusion: string; compare: (Verdict & { against: string; live: string; next: string }) | null; rehearsal: Rehearsal | null };
 };
 type Results = { environments: { name: string; digest: string; commit: string; title: string }[]; pulls: Pull[] };
 type Kind = 'code' | 'release';
@@ -66,7 +66,8 @@ function Table({ pulls, kind, root }: { pulls: Pull[]; kind: Kind; root: string 
 }
 
 function Overview({ code, deploy, root }: { code: Results; deploy: Results; root: string }) {
-  const live = (pulls: Pull[]) => pulls.filter((p) => p.state !== 'CLOSED');
+  // A pull request that passed with nothing to compare changed the setup, not a version.
+  const live = (pulls: Pull[]) => pulls.filter((p) => p.state !== 'CLOSED' && !(p.result?.conclusion === 'success' && !p.result.compare));
   return (
     <main>
       <h1>Corner Shop</h1>
