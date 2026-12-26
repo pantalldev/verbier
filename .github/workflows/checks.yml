@@ -1,0 +1,42 @@
+name: Checks
+on:
+  push: { branches: [main] }
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      publish: { description: Publish the sample shop images, type: boolean, default: false }
+permissions: { contents: read }
+concurrency: { group: "checks-${{ github.ref }}", cancel-in-progress: true }
+
+jobs:
+  tests:
+    name: Types, build and tests
+    runs-on: macos-latest # the local version uses the Mac sandbox
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run build
+      - run: npm test
+
+  images:
+    name: Compare container images
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions: { contents: read, packages: write }
+    env: { IMAGE: "ghcr.io/${{ github.repository_owner }}/corner-shop" }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 22 }
+      - run: npm run test:images
+      - name: Publish images
+        if: inputs.publish && github.ref == 'refs/heads/main'
+        env: { TOKEN: "${{ github.token }}" }
+        run: |
+          echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push -q --all-tags "$IMAGE"
+          docker images --digests "$IMAGE" --format '{{.Tag}} {{.Digest}}' | tee -a "$GITHUB_STEP_SUMMARY"

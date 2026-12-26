@@ -1,0 +1,50 @@
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { basename, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import type { AppConfig } from './build.ts';
+import { Engine, type Options } from './engine.ts';
+import { git } from './git.ts';
+import { demoSettings, seed, type Recorded } from './seed.ts';
+import { Traffic } from './traffic.ts';
+
+export const home = process.env.VERBIER_DATA ?? fileURLToPath(new URL('../.data', import.meta.url));
+type Entry = { id: string; name: string; guide: string | null };
+export type Project = { id: string; name: string; engine: Engine; traffic: Traffic };
+
+const list = join(home, 'projects.json');
+const entries = (): Entry[] => (existsSync(list) ? JSON.parse(readFileSync(list, 'utf8')) : []);
+
+/** Takes a private copy of a repository. The original is only ever read. */
+export async function add(from: string, guide?: string) {
+  const id = basename(from).replace(/\.git$/, '').toLowerCase().replace(/[^a-z0-9-]+/g, '-');
+  if (id === 'corner-shop' || entries().some((e) => e.id === id)) throw new Error(`${id} is already here.`);
+  const folder = join(home, id);
+  mkdirSync(folder, { recursive: true });
+  const source = existsSync(from) ? resolve(from) : from;
+  await git(home, ['clone', '-q', '--bare', '--no-hardlinks', '--', source, join(folder, 'repo')]);
+  const config = guide ? JSON.parse(readFileSync(join(guide, 'verbier.json'), 'utf8')) : null;
+  writeFileSync(list, JSON.stringify([...entries(), { id, name: config?.name ?? id, guide: guide ? resolve(guide) : null }], null, 1));
+  return id;
+}
+
+export async function openAll(port: number, traffic: boolean): Promise<Project[]> {
+  mkdirSync(home, { recursive: true });
+  const shop = join(home, 'corner-shop');
+  await seed(join(shop, 'repo'));
+  const all: (Entry & Partial<Options>)[] = [{ id: 'corner-shop', name: 'Corner Shop (demo)', guide: null, settings: demoSettings }, ...entries()];
+  return Promise.all(all.map(async (p, i) => {
+    const repo = join(home, p.id, 'repo');
+    const read = <T>(file: string): T | undefined => (p.guide ? JSON.parse(readFileSync(join(p.guide, file), 'utf8')) : undefined);
+    const recording = read<Recorded[]>('recording.json');
+    const engine = new Engine({
+      data: join(home, p.id), repo, main: await git(repo, ['symbolic-ref', '--short', 'HEAD']), follow: p.id !== 'corner-shop',
+      config: read<AppConfig>('verbier.json'), recording, settings: p.settings, ports: { staging: port + 20 + i, prod: port + 30 + i },
+    });
+    await engine.open();
+    // For real projects, pretend visitors only look at pages. They never create anything.
+    const pages = recording?.filter((r) => r.method === 'GET').map((r) => r.path);
+    const visitors = new Traffic(() => engine.ports.prod, pages);
+    visitors.set(traffic);
+    return { id: p.id, name: p.name, engine, traffic: visitors };
+  }));
+}

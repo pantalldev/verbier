@@ -1,0 +1,33 @@
+{
+  "name": "verbier",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "build": "vite build web",
+    "start": "node --experimental-strip-types --experimental-sqlite --no-warnings server/main.ts",
+    "add": "node --experimental-strip-types --experimental-sqlite --no-warnings server/add.ts",
+    "reset": "node --experimental-strip-types --experimental-sqlite --no-warnings server/reset.ts",
+    "images": "node --experimental-strip-types --experimental-sqlite --no-warnings server/images.ts",
+    "test:images": "node --experimental-strip-types --experimental-sqlite --no-warnings --test test/images.docker.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "node --experimental-strip-types --experimental-sqlite --no-warnings --test test/*.test.ts"
+  },
+  "dependencies": {
+    "@fontsource/ibm-plex-mono": "^6.0.0",
+    "@fontsource/ibm-plex-sans": "^6.0.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.4.0",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6"
+  }
+}

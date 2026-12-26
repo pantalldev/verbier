@@ -1,0 +1,171 @@
+import type { Recorded } from './seed.ts';
+
+export type Reply = { status: number; body: unknown };
+export type Difference = {
+  key: string; title: string; when: string | null; count: number; total: number;
+  fields: { field: string; before: string; after: string }[];
+  example: Recorded; broke: boolean;
+  /** Worth stopping for: something crashed, vanished, or dropped to zero. */
+  serious: boolean;
+  /** What it adds up to, in money, over the affected requests. */
+  impact: { field: string; change: string }[];
+  /** Set when the difference is a page, so it can be shown side by side. */
+  page: number | null; learned: boolean;
+};
+
+export async function replay(target: number | string, requests: Recorded[]): Promise<Reply[]> {
+  const base = typeof target === 'string' ? target : `http://127.0.0.1:${target}`;
+  const replies: Reply[] = [];
+  for (const { method, path, body, headers, settle } of requests) {
+    try {
+      const res = await fetch(`${base}${path}`, {
+        method, headers, redirect: 'manual', body: body === undefined ? undefined : typeof body === 'string' ? body : JSON.stringify(body), signal: AbortSignal.timeout(5000),
+      });
+      const text = await res.text();
+      let parsed: unknown = text;
+      try { parsed = JSON.parse(text); } catch { /* a page, not data */ }
+      if (res.status >= 300 && res.status < 400) parsed = { goesTo: res.headers.get('location') };
+      replies.push({ status: res.status, body: parsed });
+      for (let i = 0; settle && i < 200; i++) {
+        const page = await fetch(`${base}${settle.path}`, { signal: AbortSignal.timeout(5000) }).then((r) => r.text());
+        if (!page.includes(settle.gone)) break;
+        await new Promise((r) => setTimeout(r, 50));
+      }
+    } catch {
+      replies.push({ status: 0, body: 'no answer' });
+    }
+  }
+  return replies;
+}
+
+type Flat = Map<string, unknown>;
+function flatten(value: unknown, path = '', out: Flat = new Map()): Flat {
+  if (value !== null && typeof value === 'object') {
+    for (const [k, v] of Object.entries(value)) flatten(v, path ? `${path}.${k}` : k, out);
+  } else out.set(path || 'page', value);
+  return out;
+}
+
+type Show = (v: unknown, field: string) => string;
+const shower = (money: string[]): Show => (v, field) =>
+  typeof v === 'number' && money.includes(field.split('.').at(-1)!) ? (v / 100).toLocaleString('en-US', { style: 'currency', currency: 'USD' }) : show(v);
+const show = (v: unknown) => (v === undefined ? '(not there)' : typeof v === 'string' ? v : JSON.stringify(v));
+
+const isPage = (v: unknown): v is string => typeof v === 'string' && /<(!doctype|html|body|title)/i.test(v);
+const ENTITIES: Record<string, string> = { '&amp;': '&', '&lt;': '<', '&gt;': '>', '&quot;': '"', '&#39;': "'", '&nbsp;': ' ' };
+
+/** The words a person would see on a page, one piece per line. */
+export const words = (html: string) => html
+  .replace(/<(style|script)[\s\S]*?<\/\1>/gi, '').replace(/<[^>]+>/g, '\n').replace(/&(amp|lt|gt|quot|#39|nbsp);/g, (e) => ENTITIES[e])
+  .split('\n').map((l) => l.trim()).filter(Boolean);
+
+/** Names a page difference after the first thing that visibly changed. */
+function pageTitle({ before, after }: { before: string; after: string }): string {
+  const first = (t: string) => t.split('\n')[0];
+  const [a, b] = [first(before), first(after)];
+  if (a.length > 60 || b.length > 60 || a === 'Same words') return 'The page looks different';
+  if (a === '(nothing)') return `“${b}” was added to the page`;
+  if (b === '(nothing)') return `“${a}” is gone from the page`;
+  return `“${a}” is now “${b}”`;
+}
+
+/** For a page, only the words that changed. */
+function changedWords(a: string, b: string): [string, string] {
+  const x = words(a), y = words(b);
+  const only = (p: string[], q: string[]) => p.filter((l) => !q.includes(l)).join('\n');
+  const [before, after] = [only(x, y), only(y, x)];
+  return before || after ? [before || '(nothing)', after || '(nothing)'] : ['Same words', 'Same words, but the layout or styling changed'];
+}
+
+const facts = (req: Recorded, before: Reply): Flat => {
+  const all = flatten(before.body, 'result');
+  for (const [k, v] of flatten(req.body ?? {}, 'request')) all.set(k, v);
+  return all;
+};
+
+const plain = (field: string) => field.replace(/^(request|result)\./, '').replace(/^items\.0\./, 'item ');
+
+/** Looks for one simple rule that is true for every affected request and false for every unchanged one. */
+export function findRule(hit: Flat[], miss: Flat[], display: Show = show): string | null {
+  if (hit.length < 2 || miss.length < 2) return null;
+  for (const field of hit[0].keys()) {
+    if (field === 'result.id') continue;
+    const inside = hit.map((f) => f.get(field)), outside = miss.map((f) => f.get(field));
+    if (inside.some((v) => v === undefined)) continue;
+    if (![...inside, ...outside].every((v) => v === undefined || typeof v === 'number')) {
+      if (inside.every((v) => v === inside[0]) && !outside.includes(inside[0])) return `${plain(field)} is ${show(inside[0])}`;
+      continue;
+    }
+    const others = outside.filter((v) => v !== undefined) as number[], nums = inside as number[];
+    if (!others.length) continue;
+    const low = Math.min(...nums), high = Math.max(...nums);
+    if (low > Math.max(...others)) return `${plain(field)} is ${display(low, field)} or more`;
+    if (high < Math.min(...others)) return `${plain(field)} is ${display(high, field)} or less`;
+  }
+  return null;
+}
+
+export function compare(requests: Recorded[], before: Reply[], after: Reply[], ignore: string[], money: string[] = [], ignoreText: string[] = [], lessonsFrom = requests.length): Difference[] {
+  const patterns = ignoreText.map((p) => new RegExp(p, 'g'));
+  const settle = (r: Reply): Reply => (typeof r.body === 'string' ? { ...r, body: patterns.reduce((t, p) => t.replace(p, '…'), r.body) } : r);
+  before = before.map(settle);
+  after = after.map(settle);
+  const display = shower(money);
+  const groups = new Map<string, number[]>();
+  const fieldsOf = (i: number) => {
+    const a = flatten(before[i].body), b = flatten(after[i].body);
+    const names = [...new Set([...a.keys(), ...b.keys()])].filter((f) => !ignore.includes(f.split('.').at(-1)!));
+    return names.filter((f) => a.get(f) !== b.get(f)).map((field) => {
+      let x = a.get(field), y = b.get(field);
+      if (isPage(x) && isPage(y)) [x, y] = changedWords(x, y);
+      return { field, before: display(x, field), after: display(y, field), appeared: x === undefined, gone: y === undefined, zero: y === 0 };
+    });
+  };
+  const broke = (i: number) => after[i].status !== before[i].status && (after[i].status >= 400 || after[i].status === 0);
+  /** Reading back something saved by an earlier request that already differs is an echo, not a new difference. */
+  const saved = new Map<string, string>();
+  const echoes = new Map<string, number>();
+  requests.forEach((req, i) => {
+    const changed = fieldsOf(i);
+    if (!changed.length && before[i].status === after[i].status) return;
+    // Dropping to zero is kept apart from an ordinary change: it usually means a step was skipped.
+    const dropped = changed.filter((c) => c.zero && !c.appeared).map((c) => `${c.field}=0`);
+    const shape = dropped.length ? dropped.join(',') : changed.map((c) => c.field + (c.appeared ? '+' : c.gone ? '-' : c.field === 'page' ? `:${c.before.replace(/[\d.,]+/g, '#')}` : '')).sort().join(',');
+    const route = `${req.method} ${req.path.replace(/\/\d+$/, '/:id')}`;
+    const key = broke(i) ? `${route} broke ${after[i].status}` : `${shape}`;
+    const id = (after[i].body as { id?: unknown } | null)?.id;
+    if (req.method === 'POST' && id !== undefined) saved.set(`${req.path}/${id}`, key);
+    const source = req.method === 'GET' && !broke(i) ? saved.get(req.path) : undefined;
+    if (source) return void echoes.set(source, (echoes.get(source) ?? 0) + 1);
+    groups.set(key, [...(groups.get(key) ?? []), i]);
+  });
+  const affected = new Set(requests.map((_, i) => i).filter((i) => fieldsOf(i).length || before[i].status !== after[i].status));
+  return [...groups].map(([key, hits]) => {
+    const i = hits[0];
+    const fields = fieldsOf(i).map(({ field, before, after }) => ({ field, before, after }));
+    const failed = broke(i);
+    const zero = fieldsOf(i).filter((f) => f.zero && !f.appeared).map((f) => f.field);
+    const added = fields.filter((f) => f.before === '(not there)').map((f) => f.field);
+    const title = failed ? (after[i].status >= 500 || after[i].status === 0 ? 'Requests now fail with a server error' : 'Requests are now refused')
+      : zero.length ? `${zero.join(' and ')} drops to zero`
+      : added.length ? `${added.join(' and ')} is new, and changes the result`
+      : fields.some((f) => f.field === 'page') ? pageTitle(fields[0])
+      : `${fields.map((f) => f.field).join(', ')} changed`;
+    // Judge the rule against requests of the same kind that did not change at all.
+    const kind = (n: number) => `${requests[n].method} ${typeof requests[n].body} ${[...flatten(before[n].body).keys()].filter((k) => k !== 'id').join()}`;
+    const miss = requests.map((_, n) => n).filter((n) => kind(n) === kind(i) && !affected.has(n));
+    const impact = failed ? [] : money.flatMap((field) => {
+      const sum = (replies: Reply[]) => hits.reduce((n, h) => n + (Number(flatten(replies[h].body).get(field)) || 0), 0);
+      const change = sum(after) - sum(before);
+      return change ? [{ field, change: `${display(Math.abs(change), field)} ${change < 0 ? 'less' : 'more'}` }] : [];
+    });
+    const gone = fields.some((f) => f.after === '(not there)');
+    return {
+      serious: failed || zero.length > 0 || gone, impact, learned: hits.some((h) => h >= lessonsFrom),
+      page: !failed && isPage(before[i].body) && isPage(after[i].body) ? i : null,
+      key, title, when: findRule(hits.map((n) => facts(requests[n], before[n])), miss.map((n) => facts(requests[n], before[n])), display),
+      count: hits.length + (echoes.get(key) ?? 0), total: requests.length, fields: failed ? [{ field: 'status', before: String(before[i].status), after: String(after[i].status) }] : fields,
+      example: requests[i], broke: failed,
+    };
+  }).sort((a, b) => Number(b.broke) - Number(a.broke) || Number(b.key.includes('=0')) - Number(a.key.includes('=0')) || a.count - b.count);
+}

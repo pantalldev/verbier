@@ -1,0 +1,5 @@
+node_modules
+.data
+web/dist
+# Setup and recordings for private apps stay on this machine.
+projects

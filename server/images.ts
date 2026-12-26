@@ -1,0 +1,93 @@
+import { execFile } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import { appendFileSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
+import { parseArgs, promisify } from 'node:util';
+import type { AppConfig } from './build.ts';
+import { compare, replay, type Difference } from './compare.ts';
+import type { Recorded } from './seed.ts';
+
+const run = promisify(execFile);
+const docker = async (...args: string[]) => (await run('docker', args, { maxBuffer: 1 << 26 })).stdout.trim();
+
+export type Verdict = { replayed: number; differences: Difference[]; missing: string[]; undo: { safe: boolean; note: string }; blocked: string[] };
+
+/** Compares two container images by sending both the same requests. Needs Linux, where containers can be reached directly. */
+export async function inspect(live: string, next: string, provided: string[]): Promise<Verdict> {
+  const id = `verbier-${randomBytes(4).toString('hex')}`;
+  const containers: string[] = [], volumes = [`${id}-live`, `${id}-next`];
+  const read = async <T>(image: string, file: string): Promise<T> => JSON.parse(await docker('run', '--rm', '--network', 'none', '--entrypoint', 'cat', image, file));
+
+  const launch = async (image: string, volume: string, settings: string[]) => {
+    const name = `${id}-${containers.length}`;
+    containers.push(name);
+    await docker('run', '-d', '--name', name, '--network', id, '--read-only', '--tmpfs', '/tmp', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges',
+      '--memory', '256m', '--cpus', '1', '--pids-limit', '128', '-v', `${volume}:/data`, ...settings.flatMap((s) => ['-e', `${s}=check`]), image);
+    const base = `http://${await docker('inspect', '-f', '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}', name)}:3000`;
+    for (const end = Date.now() + 20_000; Date.now() < end;) {
+      if (await fetch(`${base}/health`, { signal: AbortSignal.timeout(1000) }).then((r) => r.ok, () => false)) return { base, stop: () => docker('stop', '-t', '5', name) };
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    throw new Error(`${image} never answered its health check.`);
+  };
+
+  try {
+    await docker('network', 'create', '--internal', id); // no way out to the internet
+    for (const v of volumes) await docker('volume', 'create', v);
+    // The rules and requests come from the live image, so a change can't rewrite its own exam.
+    const [rules, requests, wants] = await Promise.all([read<AppConfig>(live, 'verbier.json'), read<Recorded[]>(live, 'verbier/recording.json'), read<AppConfig>(next, 'verbier.json')]);
+    const settings = [...new Set([...rules.settings, ...wants.settings])];
+    const [a, b] = await Promise.all([launch(live, volumes[0], settings), launch(next, volumes[1], settings)]);
+    const [was, now] = await Promise.all([replay(a.base, requests), replay(b.base, requests)]);
+    await Promise.all([a.stop(), b.stop()]);
+    const differences = compare(requests, was, now, rules.ignore, rules.money, rules.ignoreText);
+
+    // A rollback runs the live image on data the new one has already changed.
+    let undo = { safe: true, note: 'The live image works on data written by the new one.' };
+    try {
+      const old = await launch(live, volumes[1], settings);
+      const broken = (await replay(old.base, requests)).filter((r) => r.status >= 500 || r.status === 0).length;
+      if (broken) undo = { safe: false, note: `After this change, ${broken} of ${requests.length} requests fail on the live image.` };
+    } catch { undo = { safe: false, note: 'After this change, the live image does not start.' }; }
+
+    const missing = wants.settings.filter((s) => !provided.includes(s));
+    const blocked = [
+      ...missing.map((s) => `Setting \`${s}\` is not configured in this environment.`),
+      ...(undo.safe ? [] : [`No safe rollback. ${undo.note}`]),
+      ...differences.filter((d) => d.serious).map((d) => `Critical difference: ${d.title}${d.when ? ` when ${d.when}` : ''}.`),
+    ];
+    return { replayed: requests.length, differences, missing, undo, blocked };
+  } finally {
+    if (containers.length) await docker('rm', '-f', ...containers).catch(() => {});
+    await docker('volume', 'rm', '-f', ...volumes).catch(() => {});
+    await docker('network', 'rm', id).catch(() => {});
+  }
+}
+
+const cell = (s: string) => s.replaceAll('|', '\\|').replaceAll('\n', '<br>');
+
+export function markdown(live: string, next: string, v: Verdict): string {
+  const changed = v.differences.reduce((n, d) => n + d.count, 0);
+  return [
+    `## ${v.blocked.length ? 'Blocked' : 'No blockers'}`, '',
+    ...v.blocked.map((b) => `- ${b}`), ...(v.blocked.length ? [''] : []),
+    '| | |', '|---|---|', `| Live image | \`${live}\` |`, `| New image | \`${next}\` |`,
+    `| Requests replayed | ${v.replayed}: ${v.replayed - changed} identical, ${changed} different |`,
+    `| Rollback | ${v.undo.safe ? 'Safe' : 'Unsafe'}. ${v.undo.note} |`, `| Settings | ${v.missing.length ? `Missing: ${v.missing.join(', ')}` : 'Complete'} |`, '',
+    ...v.differences.flatMap((d) => [
+      `### ${d.serious ? 'Critical: ' : ''}${d.title}`, '', `${d.when ? `When ${d.when}. ` : ''}Seen in ${d.count} of ${d.total} requests.`, '',
+      '| Field | Live | New |', '|---|---|---|', ...d.fields.map((f) => `| ${f.field} | ${cell(f.before)} | ${cell(f.after)} |`), '',
+      ...(d.impact.length ? [`Total effect: ${d.impact.map((i) => `${i.change} ${i.field}`).join(', ')}.`, ''] : []),
+    ]),
+  ].join('\n');
+}
+
+if (import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const { values } = parseArgs({ options: { live: { type: 'string' }, next: { type: 'string' }, settings: { type: 'string', default: '' } } });
+  if (!values.live || !values.next) throw new Error('Usage: npm run images -- --live <image> --next <image> [--settings A,B]');
+  const verdict = await inspect(values.live, values.next, values.settings.split(',').filter(Boolean));
+  const text = markdown(values.live, values.next, verdict);
+  console.log(text);
+  if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${text}\n`);
+  process.exitCode = verdict.blocked.length ? 1 : 0;
+}

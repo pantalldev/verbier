@@ -1,0 +1,32 @@
+import type { Difference } from './compare.ts';
+import type { Recorded } from './seed.ts';
+import type { Untested } from './coverage.ts';
+
+export type EnvName = 'staging' | 'prod';
+export type Risk = 'low' | 'medium' | 'high' | 'irreversible';
+export type Status = 'queued' | 'checking' | 'ready' | 'failed' | 'sent_back' | 'fixing' | 'rolling' | 'live' | 'undone';
+export type Step = { name: string; state: 'waiting' | 'running' | 'passed' | 'failed'; note: string };
+
+export type Decision = { verdict: 'expected' | 'wrong'; why?: string;
+  /** Exactly what was on screen when this was decided. */
+  saw: string };
+/** A request that crashed a rollout. It is replayed against every later version. */
+export type Lesson = Recorded & { from: string; title: string; at: number };
+
+export type Report = {
+  baseSha: string; sha: string; digest: string; replayed: number; same: number;
+  differences: Difference[]; measured: boolean; changedLines: number; lessons: number; untested: Untested[];
+  settings: string[]; undo: { safe: boolean; note: string }; files: string[]; simpleOnly: boolean; careful: string[]; testsEdited: string[];
+};
+
+export type Change = {
+  id: string; title: string; says: string; author: string; head: string; status: Status; steps: Step[];
+  risk: Risk | null; report: Report | null; decisions: Record<string, Decision>; note: string | null; problem: string | null; detail?: string | null; progress: string | null; attempts: number; updated: number;
+};
+
+/** Something standing between a change and an environment. */
+export type Blocker = { gate: EnvName; kind: 'failed' | 'decide' | 'wrong' | 'setting' | 'undo' | 'staging' | 'undone' | 'sent_back'; text: string; settings?: string[] };
+
+export type Release = { sha: string; digest: string; changeId: string | null; title: string };
+export type EnvState = { live: Release; history: Release[]; rollout: null | (Release & { percent: number }) };
+export type Event = { at: number; env: EnvName | null; change: string | null; tone: 'good' | 'bad' | 'plain'; text: string };
