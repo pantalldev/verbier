@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { compare, type Reply } from '../server/compare.ts';
+import { compare, findRule, type Reply } from '../server/compare.ts';
 
 const req = (n: number) => ({ method: 'POST', path: '/quote', body: { n } });
 const ok = (body: unknown): Reply => ({ status: 200, body });
@@ -45,4 +45,11 @@ test('two conditions are named only when both are needed and there are enough ca
   const after = cases.map(({ req, reply }) => (req.body.country === 'US' && reply.body.subtotal >= 50 ? { ...reply, body: { ...reply.body, shipping: 0 } } : reply));
   assert.equal(compare(cases.map((c) => c.req), cases.map((c) => c.reply), after, [])[0].when, 'country is US and subtotal is from 68 to 90');
   assert.equal(compare(cases.slice(0, 14).map((c) => c.req), cases.slice(0, 14).map((c) => c.reply), after.slice(0, 14), [])[0].when, null, 'too few to be sure');
+});
+
+test('of two patterns that both fit, the one with more evidence behind it is named', () => {
+  const row = (sku: string, country: string, subtotal: number) => new Map<string, unknown>([['request.items.0.sku', sku], ['request.country', country], ['result.subtotal', subtotal]]);
+  const hit = Array.from({ length: 6 }, () => row('lamp', 'US', 68));
+  const lamps = Array.from({ length: 6 }, () => row('lamp', 'GB', 136)), others = [...[14, 14, 28, 28, 245, 245, 619, 619].map((s) => row('mug', 'US', s)), row('lamp', 'US', 136)];
+  assert.equal(findRule(hit, [...lamps, ...others]), 'country is US and subtotal is 68');
 });

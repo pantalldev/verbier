@@ -37,7 +37,7 @@ export function headline(d: Difference): string {
 /** When it happens and what it adds up to. */
 export function reach(d: Difference): string {
   const n = d.count - (d.echoes ?? 0), also = d.echoes ? `, and ${d.echoes} more that read ${d.echoes === 1 ? 'one' : 'them'} back` : '';
-  const when = d.when ? `Happens when ${d.when}: ${n} of ${d.total} test requests${also}.` : `Seen in ${n} of ${d.total} test requests${also}.`;
+  const when = d.when ? `Only seen when ${d.when}: ${n} of ${d.total} test requests${also}.` : `Seen in ${n} of ${d.total} test requests${also}.`;
   return d.impact.length ? `${when} Added up, that is ${list(d.impact.map((i) => `${i.change} ${label(i.field)}`))}.` : when;
 }
 

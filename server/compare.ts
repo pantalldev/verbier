@@ -91,15 +91,17 @@ const plain = (field: string) => field.replace(/^(request|result)\./, '').replac
 export function findRule(hit: Flat[], miss: Flat[], display: Show = show): string | null {
   const one = simpleRule(hit, miss, display);
   if (one || hit.length < 5) return one;
-  // Two conditions fit by luck more easily than one, so they need more cases on both sides.
+  // Two conditions fit by luck more easily than one, so they need more cases on both sides,
+  // and of those that fit, the one that rules out the most unchanged requests is named.
+  let best: { rule: string; ruledOut: number } | null = null;
   for (const [field, value] of hit[0]) {
     if (typeof value !== 'string' || !hit.every((f) => f.get(field) === value)) continue;
     const rest = miss.filter((f) => f.get(field) === value);
-    if (rest.length === miss.length || rest.length < 5) continue;
+    if (rest.length === miss.length || rest.length < 5 || rest.length <= (best?.ruledOut ?? 0)) continue;
     const other = simpleRule(hit, rest, display) ?? rangeRule(hit, rest, display);
-    if (other) return `${plain(field)} is ${show(value)} and ${other}`;
+    if (other) best = { rule: `${plain(field)} is ${show(value)} and ${other}`, ruledOut: rest.length };
   }
-  return null;
+  return best?.rule ?? null;
 }
 
 function rangeRule(hit: Flat[], miss: Flat[], display: Show): string | null {

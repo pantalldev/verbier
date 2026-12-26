@@ -15,7 +15,7 @@ import { Store } from './store.ts';
 import type { Answer, Blocker, Change, Decision, EnvName, EnvState, Event, Lesson, Release, Report, Risk, Step, Trial } from './types.ts';
 
 /** Raise this whenever the shape of a report changes. */
-const FORMAT = 8;
+const FORMAT = 9;
 
 export type Options = {
   data: string; repo: string;
