@@ -173,7 +173,7 @@ export function ChangePage({ change: c, state, act, busy }: Props) {
         {([['summary', 'Summary'], ['evidence', 'Technical evidence'], ['code', r ? `Code (${r.files.length} ${r.files.length === 1 ? 'file' : 'files'})` : 'Code'], ['history', 'History']] as const).map(([id, name]) => <button key={id} role="tab" aria-selected={tab === id} disabled={id === 'code' && !r} onClick={() => setTab(id)}>{name}</button>)}
       </div>
 
-      {tab === 'summary' && !r && <p className="soft pending">{c.status === 'checking' || c.status === 'queued' ? 'The findings appear here when the checks finish.' : 'There are no findings yet. See Technical evidence for what ran.'}</p>}
+      {tab === 'summary' && !r && <p className="soft pending">{['checking', 'queued', 'fixing'].includes(c.status) ? 'The findings appear here when the checks finish.' : 'There are no findings yet. See Technical evidence for what ran.'}</p>}
       {tab === 'summary' && r && (
         <>
           {total > 0 && (

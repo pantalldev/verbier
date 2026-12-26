@@ -3,6 +3,8 @@ import type { Recorded } from './seed.ts';
 export type Reply = { status: number; body: unknown };
 export type Difference = {
   key: string; title: string; when: string | null; count: number; total: number;
+  /** How many of `count` only read back something an affected request had saved. */
+  echoes?: number;
   fields: { field: string; before: string; after: string }[];
   example: Recorded; broke: boolean;
   /** Worth stopping for: something crashed, vanished, or dropped to zero. */
@@ -87,6 +89,32 @@ const plain = (field: string) => field.replace(/^(request|result)\./, '').replac
 
 /** Looks for one simple rule that is true for every affected request and false for every unchanged one. */
 export function findRule(hit: Flat[], miss: Flat[], display: Show = show): string | null {
+  const one = simpleRule(hit, miss, display);
+  if (one || hit.length < 5) return one;
+  // Two conditions fit by luck more easily than one, so they need more cases on both sides.
+  for (const [field, value] of hit[0]) {
+    if (typeof value !== 'string' || !hit.every((f) => f.get(field) === value)) continue;
+    const rest = miss.filter((f) => f.get(field) === value);
+    if (rest.length === miss.length || rest.length < 5) continue;
+    const other = simpleRule(hit, rest, display) ?? rangeRule(hit, rest, display);
+    if (other) return `${plain(field)} is ${show(value)} and ${other}`;
+  }
+  return null;
+}
+
+function rangeRule(hit: Flat[], miss: Flat[], display: Show): string | null {
+  for (const field of hit[0].keys()) {
+    if (field === 'result.id') continue;
+    const inside = hit.map((f) => f.get(field)), outside = miss.map((f) => f.get(field));
+    if (![...inside, ...outside].every((v) => typeof v === 'number')) continue;
+    const low = Math.min(...(inside as number[])), high = Math.max(...(inside as number[]));
+    if (outside.some((v) => (v as number) >= low && (v as number) <= high)) continue;
+    return low === high ? `${plain(field)} is ${display(low, field)}` : `${plain(field)} is from ${display(low, field)} to ${display(high, field)}`;
+  }
+  return null;
+}
+
+function simpleRule(hit: Flat[], miss: Flat[], display: Show): string | null {
   if (hit.length < 2 || miss.length < 2) return null;
   for (const field of hit[0].keys()) {
     if (field === 'result.id') continue;
@@ -166,7 +194,7 @@ export function compare(requests: Recorded[], before: Reply[], after: Reply[], i
       serious: failed || zero.length > 0 || gone, impact, learned: hits.some((h) => h >= lessonsFrom),
       page: !failed && isPage(before[i].body) && isPage(after[i].body) ? i : null,
       key, title, when: findRule(hits.map((n) => facts(requests[n], before[n])), miss.map((n) => facts(requests[n], before[n])), display),
-      count: hits.length + (echoes.get(key) ?? 0), total: requests.length, fields: failed ? [{ field: 'status', before: String(before[i].status), after: String(after[i].status) }] : fields,
+      count: hits.length + (echoes.get(key) ?? 0), ...(echoes.has(key) && { echoes: echoes.get(key) }), total: requests.length, fields: failed ? [{ field: 'status', before: String(before[i].status), after: String(after[i].status) }] : fields,
       example: requests[i], broke: failed,
     };
   }).sort((a, b) => Number(b.broke) - Number(a.broke) || Number(b.key.includes('=0')) - Number(a.key.includes('=0')) || a.count - b.count);

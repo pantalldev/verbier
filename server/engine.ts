@@ -15,7 +15,7 @@ import { Store } from './store.ts';
 import type { Answer, Blocker, Change, Decision, EnvName, EnvState, Event, Lesson, Release, Report, Risk, Step, Trial } from './types.ts';
 
 /** Raise this whenever the shape of a report changes. */
-const FORMAT = 7;
+const FORMAT = 8;
 
 export type Options = {
   data: string; repo: string;
@@ -505,7 +505,7 @@ export class Engine extends EventEmitter {
     return [
       `The change: ${c.title}`, c.says, '', 'The findings:',
       `- ${r.replayed} requests were sent to the live version and to this change. ${r.same} replies were identical.`,
-      ...r.differences.flatMap((d) => [`- ${d.title}${d.when ? ` when ${d.when}` : ''}, in ${d.count} requests. ${d.impact.map((i) => `Total: ${i.change} ${i.field}`).join(', ')}`, ...d.fields.map((f) => `    ${f.field}: ${f.before} -> ${f.after}`), `    Example: ${d.example.method} ${d.example.path} ${JSON.stringify(d.example.body ?? {}).slice(0, 800)}`]),
+      ...r.differences.flatMap((d) => [`- ${d.title}${d.when ? ` when ${d.when}` : ''}, in ${d.count - (d.echoes ?? 0)} requests${d.echoes ? `, and ${d.echoes} more that only read those back` : ''}. ${d.impact.map((i) => `Total: ${i.change} ${i.field}`).join(', ')}`, ...d.fields.map((f) => `    ${f.field}: ${f.before} -> ${f.after}`), `    Example: ${d.example.method} ${d.example.path} ${JSON.stringify(d.example.body ?? {}).slice(0, 800)}`]),
       `- Undo: ${r.undo.note}`,
       `- ${r.measured ? `${r.untested.length} of ${r.changedLines} changed lines never ran in the comparison.` : 'How much of the new code ran is not known.'}`,
       ...this.blockers(c).map((b) => `- Still needed: ${b.text}`),

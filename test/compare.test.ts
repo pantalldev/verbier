@@ -39,3 +39,10 @@ test('a number that becomes text is shown as such', () => {
   const [d] = compare([{ method: 'GET', path: '/posts/1' }], [{ status: 200, body: { id: 1 } }], [{ status: 200, body: { id: '1' } }], []);
   assert.deepEqual(d.fields, [{ field: 'id', before: '1', after: '"1"' }]);
 });
+test('two conditions are named only when both are needed and there are enough cases', () => {
+  const quote = (country: string, subtotal: number, shipping: number) => ({ req: { method: 'POST', path: '/quote', body: { country } }, reply: { status: 200, body: { subtotal, shipping } } });
+  const cases = [...[14, 14, 20, 28, 30].map((s) => quote('US', s, 7)), ...[68, 68, 70, 72, 90, 90].map((s) => quote('US', s, 7)), ...[136, 200, 245, 300, 600].map((s) => quote('US', s, 0)), ...[68, 70, 14, 90, 300].map((s) => quote('GB', s, 19))];
+  const after = cases.map(({ req, reply }) => (req.body.country === 'US' && reply.body.subtotal >= 50 ? { ...reply, body: { ...reply.body, shipping: 0 } } : reply));
+  assert.equal(compare(cases.map((c) => c.req), cases.map((c) => c.reply), after, [])[0].when, 'country is US and subtotal is from 68 to 90');
+  assert.equal(compare(cases.slice(0, 14).map((c) => c.req), cases.slice(0, 14).map((c) => c.reply), after.slice(0, 14), [])[0].when, null, 'too few to be sure');
+});

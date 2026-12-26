@@ -83,8 +83,8 @@ main > .action { display: grid; gap: 14px; margin-top: 16px; padding: 16px 18px;
 .choose button[aria-pressed=true] { background: var(--ink); border-color: var(--ink); color: var(--panel); }
 .pages { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 10px; }
 .pages figure { min-width: 0; } .pages figcaption { color: var(--soft); margin-bottom: 4px; }
-.pages div { height: 300px; overflow: hidden; border: 1px solid var(--line); background: #fff; }
-.pages iframe { width: 200%; height: 600px; border: 0; transform: scale(.5); transform-origin: 0 0; pointer-events: none; color-scheme: light; }
+.pages div { height: 420px; overflow: hidden; border: 1px solid var(--line); background: #fff; }
+.pages iframe { width: 200%; height: 840px; border: 0; transform: scale(.5); transform-origin: 0 0; pointer-events: none; color-scheme: light; }
 
 .checks { min-width: 620px; } .checks th:first-child { width: 200px; } .checks td:nth-child(2) { width: 120px; }
 .compare { margin-top: 8px; table-layout: fixed; min-width: 560px; } .compare th:first-child { width: 160px; color: var(--soft); } .compare td { overflow-wrap: anywhere; }
@@ -118,7 +118,7 @@ button.danger { border-color: var(--bad); color: var(--bad); }
 section > .row, section > form { margin-top: 8px; } section > form + p { margin-top: 6px; }
 .trial > .row { justify-content: space-between; margin: 0; } .trial .row p { flex: 1 1 320px; }
 .sides { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 10px; } .sides figure { min-width: 0; } .sides figcaption { display: flex; justify-content: space-between; margin-bottom: 4px; }
-.sides iframe { display: block; width: 100%; height: 620px; border: 1px solid var(--strong); background: #fff; color-scheme: light; }
+.sides iframe { display: block; width: 100%; height: 700px; border: 1px solid var(--strong); background: #fff; color-scheme: light; }
 .track { position: relative; height: 14px; background: var(--line); border-radius: 3px; overflow: hidden; } .track span { display: block; height: 100%; background: var(--accent); transition: width .5s; } .track i { position: absolute; top: 0; width: 2px; height: 100%; background: var(--ground); }
 .rollout p { display: flex; flex-wrap: wrap; gap: 0 20px; margin-top: 6px; }
 @media (prefers-reduced-motion: reduce) { .track span { transition: none; } }
@@ -126,3 +126,4 @@ section > .row, section > form { margin-top: 8px; } section > form + p { margin-
   .sides { grid-template-columns: 1fr; } .sides iframe { height: 480px; }
   .answers tr { display: grid; grid-template-columns: 1fr auto; padding: 8px 0; border-bottom: 1px solid var(--line); } .answers th, .answers td, .answers td:nth-child(2) { width: auto; padding: 0 8px 0 0; border: 0; } .answers td:last-child { grid-column: 1 / -1; }
 }
+.row:empty { display: none; }

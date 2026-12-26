@@ -28,12 +28,16 @@ export function headline(d: Difference): string {
   if (added.length) return `${upper(some(added))} ${added.length > 1 ? 'are' : 'is'} new`;
   const names = labels(d, () => true);
   if (names.length === 1 && d.fields[0].before.length + d.fields[0].after.length < 40) return `${upper(names[0])} goes from ${d.fields[0].before} to ${d.fields[0].after}`;
-  return `${upper(some(names))} ${names.length > 1 ? 'change' : 'changes'}`;
+  // Only say up or down when every amount that moved went the same way.
+  const ways = new Set(d.impact.map((i) => i.change.split(' ').at(-1)));
+  const way = d.impact.length === names.length && ways.size === 1 ? (ways.has('more') ? ['go up', 'goes up'] : ['go down', 'goes down']) : ['change', 'changes'];
+  return `${upper(some(names))} ${way[names.length > 1 ? 0 : 1]}`;
 }
 
 /** When it happens and what it adds up to. */
 export function reach(d: Difference): string {
-  const when = d.when ? `Happens when ${d.when}: ${d.count} of ${d.total} test requests.` : `Seen in ${d.count} of ${d.total} test requests.`;
+  const n = d.count - (d.echoes ?? 0), also = d.echoes ? `, and ${d.echoes} more that read ${d.echoes === 1 ? 'one' : 'them'} back` : '';
+  const when = d.when ? `Happens when ${d.when}: ${n} of ${d.total} test requests${also}.` : `Seen in ${n} of ${d.total} test requests${also}.`;
   return d.impact.length ? `${when} Added up, that is ${list(d.impact.map((i) => `${i.change} ${label(i.field)}`))}.` : when;
 }
 
