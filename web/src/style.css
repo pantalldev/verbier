@@ -101,7 +101,7 @@ main > .action { display: grid; gap: 12px; margin-top: 16px; }
 }
 @media (max-width: 640px) { .diff thead th { white-space: normal; } .diff th, .diff td { padding-right: 8px; } }
 .lede, .note { max-width: 80ch; } .lede { margin-top: 6px; color: var(--soft); } .note { margin-top: 10px; }
-.says { max-width: 80ch; white-space: pre-line; } .source { margin-left: auto; }
+.says { max-width: 80ch; white-space: pre-line; } .source { margin-left: auto; } .source + .source { margin-left: 0; }
 .stages.three { grid-template-columns: repeat(3, 1fr); } .stages.two { grid-template-columns: repeat(2, 1fr); }
 .button { padding: 5px 12px; border: 1px solid var(--strong); border-radius: 3px; color: var(--ink); text-decoration: none; } .button:hover { border-color: var(--ink); }
 .button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 500; }

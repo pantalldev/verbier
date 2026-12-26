@@ -118,7 +118,9 @@ export function compare(requests: Recorded[], before: Reply[], after: Reply[], i
     return names.filter((f) => a.get(f) !== b.get(f)).map((field) => {
       let x = a.get(field), y = b.get(field);
       if (isPage(x) && isPage(y)) [x, y] = changedWords(x, y);
-      return { field, before: display(x, field), after: display(y, field), appeared: x === undefined, gone: y === undefined, zero: y === 0 };
+      let [was, now] = [display(x, field), display(y, field)];
+      if (was === now && typeof x !== typeof y) [was, now] = [JSON.stringify(x) ?? was, JSON.stringify(y) ?? now]; // 1 and "1" look the same otherwise
+      return { field, before: was, after: now, appeared: x === undefined, gone: y === undefined, zero: y === 0 };
     });
   };
   const broke = (i: number) => after[i].status !== before[i].status && (after[i].status >= 400 || after[i].status === 0);

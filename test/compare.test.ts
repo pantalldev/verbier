@@ -35,3 +35,7 @@ test('reading back an order that already differs is not a second difference', ()
   assert.equal(out[0].count, 2);
   assert.deepEqual(out[0].fields[0], { field: 'total', before: '$5.00', after: '$9.00' });
 });
+test('a number that becomes text is shown as such', () => {
+  const [d] = compare([{ method: 'GET', path: '/posts/1' }], [{ status: 200, body: { id: 1 } }], [{ status: 200, body: { id: '1' } }], []);
+  assert.deepEqual(d.fields, [{ field: 'id', before: '1', after: '"1"' }]);
+});

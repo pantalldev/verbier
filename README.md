@@ -61,6 +61,10 @@ A small shop with six changes, all written by Claude and all passing their own u
 
 The problems were planted to show each check working, so this table is a demonstration, not a measure of how many real bugs Verbier would catch.
 
+## Tested on real bugs
+
+[json-server 0.9.0](https://github.com/pantalldev/verbier-json-server) shipped with three bugs that users reported. Replaying the examples from the previous version's README, Verbier would have blocked the release. It caught one of the three bugs and missed two that no example touched.
+
 ## Decisions worth explaining
 
 - **Evidence, not opinion.** Claude writes fixes, but no AI decides whether they are safe. Every finding comes from running the code.

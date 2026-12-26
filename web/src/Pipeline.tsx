@@ -187,7 +187,7 @@ export function PublicSite() {
   }, []);
   return (
     <>
-      <header className="bar"><a className="name" href="#">Verbier</a><a className="source" href={`${OWNER}/verbier`}>Source on GitHub</a></header>
+      <header className="bar"><a className="name" href="#">Verbier</a><a className="source" href={`${OWNER}/verbier-json-server`}>Test on real bugs</a><a className="source" href={`${OWNER}/verbier`}>Source on GitHub</a></header>
       <Pipeline path={path} root="#" />
     </>
   );
