@@ -18,14 +18,14 @@ export async function inspect(live: string, next: string, provided: string[]): P
   const containers: string[] = [], volumes = [`${id}-live`, `${id}-next`];
   const read = async <T>(image: string, file: string): Promise<T> => JSON.parse(await docker('run', '--rm', '--network', 'none', '--entrypoint', 'cat', image, file));
 
-  const launch = async (image: string, volume: string, settings: string[]) => {
+  const launch = async (image: string, volume: string, settings: string[], health = '/health') => {
     const name = `${id}-${containers.length}`;
     containers.push(name);
     await docker('run', '-d', '--name', name, '--network', id, '--read-only', '--tmpfs', '/tmp', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges',
       '--memory', '256m', '--cpus', '1', '--pids-limit', '128', '-v', `${volume}:/data`, ...settings.flatMap((s) => ['-e', `${s}=check`]), image);
     const base = `http://${await docker('inspect', '-f', '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}', name)}:3000`;
     for (const end = Date.now() + 20_000; Date.now() < end;) {
-      if (await fetch(`${base}/health`, { signal: AbortSignal.timeout(1000) }).then((r) => r.ok, () => false)) return { base, stop: () => docker('stop', '-t', '5', name) };
+      if (await fetch(`${base}${health}`, { signal: AbortSignal.timeout(1000) }).then((r) => r.ok, () => false)) return { base, stop: () => docker('stop', '-t', '5', name) };
       await new Promise((r) => setTimeout(r, 100));
     }
     throw new Error(`${image} never answered its health check.`);
@@ -37,7 +37,7 @@ export async function inspect(live: string, next: string, provided: string[]): P
     // The rules and requests come from the live image, so a change can't rewrite its own exam.
     const [rules, requests, wants] = await Promise.all([read<AppConfig>(live, 'verbier.json'), read<Recorded[]>(live, 'verbier/recording.json'), read<AppConfig>(next, 'verbier.json')]);
     const settings = [...new Set([...rules.settings, ...wants.settings])];
-    const [a, b] = await Promise.all([launch(live, volumes[0], settings), launch(next, volumes[1], settings)]);
+    const [a, b] = await Promise.all([launch(live, volumes[0], settings, rules.health), launch(next, volumes[1], settings, wants.health)]);
     const [was, now] = await Promise.all([replay(a.base, requests), replay(b.base, requests)]);
     await Promise.all([a.stop(), b.stop()]);
     const differences = compare(requests, was, now, rules.ignore, rules.money, rules.ignoreText);
@@ -45,7 +45,7 @@ export async function inspect(live: string, next: string, provided: string[]): P
     // A rollback runs the live image on data the new one has already changed.
     let undo = { safe: true, note: 'The current version works on data written by the new one.' };
     try {
-      const old = await launch(live, volumes[1], settings);
+      const old = await launch(live, volumes[1], settings, rules.health);
       const broken = (await replay(old.base, requests)).filter((r) => r.status >= 500 || r.status === 0).length;
       if (broken) undo = { safe: false, note: `After this change, ${broken} of ${requests.length} requests fail on the current version.` };
     } catch { undo = { safe: false, note: 'After this change, the current version does not start.' }; }
