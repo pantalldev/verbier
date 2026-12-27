@@ -2,7 +2,7 @@ import { type ChildProcess, execFileSync, spawn } from 'node:child_process';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
 import type { Build } from './build.ts';
-import { contain } from './isolate.ts';
+import { contain, pages } from './isolate.ts';
 
 export type Running = { port: number; pid: number; build: Build; child: ChildProcess; log: string[]; exited: boolean; stop(): Promise<void> };
 
@@ -27,7 +27,8 @@ function surroundings(build: Build, data: string, extra: Record<string, string>)
 /** Starts one version of the app and waits until it answers. */
 export async function start(build: Build, settings: Record<string, string>, data: string, onExit?: () => void): Promise<Running> {
   const port = await freePort();
-  const command = contain([...build.config.start.slice(0, -1), join(build.dir, build.config.start.at(-1)!)], { read: build.read, write: data });
+  const { serve, start: begin } = build.config;
+  const command = contain(serve ? [pages, join(build.dir, serve)] : [...begin.slice(0, -1), join(build.dir, begin.at(-1)!)], { read: build.read, write: data });
   const child = spawn(command.file, command.args, {
     cwd: build.dir,
     env: { ...surroundings(build, data, settings), PORT: String(port) },

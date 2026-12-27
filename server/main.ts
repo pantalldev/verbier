@@ -4,24 +4,38 @@ import { extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Refused } from './engine.ts';
 import { isolation } from './isolate.ts';
-import { openAll, type Project } from './projects.ts';
+import { repositories, Unsuited, type Joining } from './connect.ts';
+import { joinUp, openAll, type Project } from './projects.ts';
 import { Declined } from './releases.ts';
 import type { EnvName } from './types.ts';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const port = Number(process.env.VERBIER_PORT ?? 4100);
 const web = join(root, 'web/dist');
-const projects = await openAll(port, process.env.VERBIER_TRAFFIC !== 'off');
+const traffic = process.env.VERBIER_TRAFFIC !== 'off';
+const projects = await openAll(port, traffic);
 const find = (id: string): Project => { const p = projects.find((p) => p.id === id); if (!p) throw new Refused('There is no project with that name.'); return p; };
 
 const types: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.woff': 'font/woff', '.svg': 'image/svg+xml' };
 const watchers = new Map<ServerResponse, Project>();
-const names = projects.map(({ id, name, github }) => ({ id, name, ...(github && { github }) }));
-const state = (p: Project) => `data: ${JSON.stringify({ ...p.engine.snapshot(), ...(p.releases && { releases: p.releases.view() ?? 'reading' }), traffic: p.traffic.on, project: p.id, projects: names, isolation })}\n\n`;
+const names = () => projects.map(({ id, name, github }) => ({ id, name, ...(github && { github }) }));
+const state = (p: Project) => `data: ${JSON.stringify({ ...p.engine.snapshot(), ...(p.releases && { releases: p.releases.view() ?? 'reading' }), traffic: p.traffic.on, project: p.id, projects: names(), isolation })}\n\n`;
 const push = () => { for (const [w, p] of watchers) w.write(state(p)); };
 let soon: NodeJS.Timeout | undefined;
 const refresh = () => (soon ??= setTimeout(() => { soon = undefined; push(); }, 60));
-for (const p of projects) { p.engine.on('update', refresh); p.releases?.on('update', refresh); }
+const listen = (p: Project) => { p.engine.on('update', refresh); p.releases?.on('update', refresh); };
+projects.forEach(listen);
+
+/** The project being added, one at a time. */
+let joining: Joining | null = null;
+const halt = new AbortController();
+function startJoining(name: string, comments: boolean) {
+  if (joining && !joining.error && !joining.id) throw new Refused('Another project is still being added.');
+  joining = { name, steps: [] };
+  joinUp(name, comments, port, traffic, (j) => (joining = structuredClone(j)), halt.signal)
+    .then((p) => { projects.push(p); listen(p); joining = { ...joining!, id: p.id }; })
+    .catch((err) => { if (!(err instanceof Unsuited)) console.error(err); joining = { ...joining!, error: err instanceof Unsuited ? err.message : `It didn’t finish: ${err.message}`, ...(err.detail && { detail: err.detail }) }; });
+}
 const beat = setInterval(push, 1000);
 
 async function body(req: IncomingMessage): Promise<Record<string, unknown>> {
@@ -63,11 +77,14 @@ const server = createServer(async (req, res) => {
     const path = new URL(req.url ?? '/', 'http://x').pathname;
     if (req.method === 'POST') {
       if (req.headers['x-verbier'] !== '1') return json(403, { error: 'Not allowed.' });
+      if (path === '/join') { const b = await body(req); startJoining(String(b.name ?? ''), b.comments === true); return json(200, { ok: true }); }
       const [, id, rest] = /^\/api\/([^/]+)(\/.+)$/.exec(path) ?? [];
       await act(find(id), rest ?? '', await body(req));
       push();
       return json(200, { ok: true });
     }
+    if (path === '/join') return json(200, { joining });
+    if (path === '/repositories') return json(200, { repositories: (await repositories()).filter((r) => !projects.some((p) => p.github === r.name)) });
     const [, id, rest = ''] = /^\/api\/([^/]+)(\/.+)$/.exec(path) ?? [];
     if (rest === '/live') {
       const project = id === 'first' ? projects[0] : find(id);
@@ -94,6 +111,7 @@ let stopping = false;
 for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, async () => {
   if (stopping) return;
   stopping = true;
+  halt.abort();
   for (const p of projects) p.traffic.set(false);
   clearInterval(beat);
   server.close();

@@ -3,7 +3,7 @@ import { EventEmitter } from 'node:events';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { build, type AppConfig, type Build } from './build.ts';
+import { build, BuildFailed, type AppConfig, type Build } from './build.ts';
 import { affected, compare, replay, volatile, type Difference } from './compare.ts';
 import { comment, settled } from './comment.ts';
 import { untestedLines } from './coverage.ts';
@@ -306,10 +306,10 @@ export class Engine extends EventEmitter {
   async #follow(head: string) {
     if (this.env('prod').live.sha === head || this.#broken === head) return;
     await this.#deploys.run(async () => {
-      const router = this.routers.prod, state = this.env('prod'), b = await this.#build(head);
+      const router = this.routers.prod, state = this.env('prod');
       const title = await git(this.#opts.repo, ['show', '-s', '--format=%s', head]);
-      let app: Running;
-      try { app = await this.#run('prod', b); } catch (err) { this.#broken = head; return void this.#log('bad', `The newest main branch would not start here, so changes are still compared with “${state.live.title}”. ${(err as Error).message}`); }
+      let app: Running, b: Build;
+      try { b = await this.#build(head); app = await this.#run('prod', b); } catch (err) { this.#broken = head; return void this.#log('bad', `The newest main branch would not start here, so changes are still compared with “${state.live.title}”. ${(err as Error).message}`); }
       const old = router.live;
       router.live = app;
       this.#saveEnv('prod', { live: { sha: head, digest: b.digest, changeId: null, title }, history: [state.live, ...state.history].slice(0, 20), rollout: null });
@@ -408,13 +408,15 @@ export class Engine extends EventEmitter {
       const baseSha = await git(repo, ['rev-parse', LIVE_REF]);
       const sha = await combine(repo, baseSha, head, `Verbier: ${title}`);
       if (!sha) return this.#opts.released ? fail(0, 'Clashes with the main branch', 'It clashes with a change that was merged after it was started.') : fail(0, 'Clashes with what is live', 'It clashes with a change that is already live.');
-      const [before, after] = [await this.#build(baseSha), await this.#build(sha)];
+      const before = await this.#build(baseSha);
+      let after: Build;
+      try { after = await this.#build(sha); } catch (err) { if (err instanceof BuildFailed) return fail(0, 'It doesn’t build', 'It could not be built.', err.output); throw err; }
       step(0, 'passed', `Package ${after.digest.slice(0, 8)}`);
 
       step(1, 'running');
-      const tests = await runTests(after, join(work, 'tests'));
-      if (!tests.ok) return fail(1, 'Failed', 'Its own tests fail.', tests.output);
-      step(1, 'passed', 'All pass');
+      const tests = after.config.tests.length ? await runTests(after, join(work, 'tests')) : null;
+      if (tests && !tests.ok) return fail(1, 'Failed', 'Its own tests fail.', tests.output);
+      step(1, 'passed', tests ? 'All pass' : 'None');
 
       step(2, 'running');
       // The rules and requests come from the live version, so a change can't rewrite its own exam.
@@ -422,7 +424,9 @@ export class Engine extends EventEmitter {
       const lessons = this.lessons();
       const aimed = this.aimed(id);
       const requests: Recorded[] = [...recording, ...aimed, ...lessons];
-      const settings = Object.fromEntries(after.config.settings.map((s) => [s, 'check']));
+      // A project set up here can't say itself that it needs something new, so its code is asked.
+      const extra = this.#opts.config ? await this.#needs(baseSha, sha, after.config) : [];
+      const settings = Object.fromEntries([...after.config.settings, ...extra].map((s) => [s, 'check']));
       const newData = join(work, 'after'), cover = join(newData, 'coverage');
       let pair: Running[];
       try {
@@ -449,7 +453,8 @@ export class Engine extends EventEmitter {
       const differences = compare(asked, first, second, ...rules, asked.length - lessons.length)
         .map((d) => (aimed.includes(d.example as Suggested) ? { ...d, aim: (d.example as Suggested).why } : d));
       this.#store.put(`pages:${id}`, Object.fromEntries(differences.filter((d) => d.page !== null).map((d) => [d.page, [first[d.page!].body, second[d.page!].body]])));
-      const { measured, changed, untested } = await untestedLines(repo, baseSha, sha, after.dir, cover);
+      // What runs after a build step no longer matches the lines that were written.
+      const { measured, changed, untested } = after.config.build?.length || after.config.serve ? { measured: false, changed: 0, untested: [] } : await untestedLines(repo, baseSha, sha, after.dir, cover);
       const changedReplies = affected(differences);
       step(2, 'passed', changedReplies ? `${changedReplies} of ${asked.length} behave differently` : `All ${asked.length} identical`);
 
@@ -466,7 +471,7 @@ export class Engine extends EventEmitter {
       const simpleOnly = files.length > 0 && files.every((f) => touches(before.config.simple, f)) && !differences.some((d) => d.broke);
       const report: Report = {
         baseSha, sha, digest: after.digest, replayed: asked.length, same: asked.length - changedReplies, aimed: aimed.length - (requests.length - asked.length), unsteady: requests.length - asked.length, differences,
-        measured, changedLines: changed, untested, lessons: lessons.length, settings: after.config.settings.filter((k) => !before.config.settings.includes(k)), undo, files, simpleOnly, careful, testsEdited,
+        measured, changedLines: changed, untested, lessons: lessons.length, settings: [...after.config.settings.filter((k) => !before.config.settings.includes(k)), ...extra], undo, files, simpleOnly, careful, testsEdited,
       };
       const risk: Risk = !undo.safe ? 'irreversible' : careful.length || testsEdited.length || differences.some((d) => d.serious) ? 'high' : simpleOnly ? 'low' : 'medium';
       const done = this.#update(id, (c) => {
@@ -482,6 +487,17 @@ export class Engine extends EventEmitter {
       await Promise.all(apps.map((a) => a.stop()));
       rmSync(work, { recursive: true, force: true });
     }
+  }
+
+  /** Settings the change starts to read with no value to fall back on. */
+  async #needs(from: string, to: string, config: AppConfig): Promise<string[]> {
+    const { repo } = this.#opts, found = new Set<string>();
+    for (const line of (await git(repo, ['diff', '--no-color', '--no-ext-diff', from, to, '--', ':!*.md', ':!*test*'])).split('\n')) {
+      if (/^\+(?!\+\+)/.test(line)) for (const m of line.matchAll(/process\.env(?:\.([A-Z][A-Z0-9_]+)(?!\w)|\[['"]([A-Z][A-Z0-9_]+)['"]\])(?!\s*(\?\?|\|\||\?|[!=]==?))/g)) found.add(m[1] ?? m[2]);
+    }
+    const out: string[] = [];
+    for (const name of found) if (!['PORT', 'NODE_ENV', 'HOME', 'PATH'].includes(name) && !config.settings.includes(name) && !(name in (config.env ?? {})) && !await git(repo, ['grep', '-qw', name, from]).then(() => true, () => false)) out.push(name);
+    return out;
   }
 
   /** Runs the old version against data the new version has already changed. That is what an undo really does. */

@@ -8,6 +8,8 @@ export type Command = { file: string; args: string[] };
 const node = realpathSync(process.execPath);
 // The Mac sandbox can't tell "this computer" from "the whole Wi-Fi" when an app starts listening, so this does.
 const loopback = fileURLToPath(new URL('./loopback.cjs', import.meta.url));
+/** Serves finished pages for projects that build some and have no server of their own. */
+export const pages = fileURLToPath(new URL('./static.cjs', import.meta.url));
 const quote = (path: string) => `"${realpathSync(path).replace(/(["\\])/g, '\\$1')}"`;
 
 /** An app may read its own code and write to its own data folder. Nothing else: no internet, no home folder, no other ports. */
@@ -18,7 +20,7 @@ function macSandbox({ read, write }: Place): string {
 (allow signal (target same-sandbox))
 (allow file-read-metadata)
 (allow file-read* (literal "/") (subpath "/usr") (subpath "/bin") (subpath "/System") (subpath "/Library/Apple") (subpath "/private/etc") (subpath "/dev") (subpath "/private/var/db")
-  (subpath ${quote(dirname(dirname(node)))}) (literal ${quote(loopback)}) ${[...read, write].map((p) => `(subpath ${quote(p)})`).join(' ')})
+  (subpath ${quote(dirname(dirname(node)))}) (literal ${quote(loopback)}) (literal ${quote(pages)}) ${[...read, write].map((p) => `(subpath ${quote(p)})`).join(' ')})
 (allow file-write* (subpath ${quote(write)}) (literal "/dev/null") (literal "/dev/dtracehelper"))
 (allow network-bind (local ip "localhost:*")) (allow network-inbound (local ip "localhost:*"))`;
 }

@@ -95,7 +95,7 @@ export function answers(c: Item): Line[] {
       : { ask: 'What would customers notice?', answer: 'Nothing', tone: 'good', why: `All ${r.replayed} test requests got the same reply as today.` },
     crash ? { ask: 'Does it work?', answer: 'Not always', tone: 'bad', why: 'Its own tests pass, but some requests that work today fail.' }
       : r.testsEdited.length ? { ask: 'Does it work?', answer: 'Probably', tone: 'warn', why: 'Its tests pass, but it changed some of them itself, so that proves less.' }
-      : { ask: 'Does it work?', answer: 'Yes', tone: 'good', why: 'It starts, passes its own tests, and nothing that works today fails.' },
+      : { ask: 'Does it work?', answer: 'Yes', tone: 'good', why: c.steps[1]?.note === 'None' ? 'It starts, and nothing that works today fails. It has no tests of its own that can run here.' : 'It starts, passes its own tests, and nothing that works today fails.' },
     r.undo.safe ? { ask: 'Can it be undone?', answer: 'Yes', tone: 'good', why: 'Today’s version still works on data this one has saved.' }
       : { ask: 'Can it be undone?', answer: 'No', tone: 'bad', why: r.undo.note },
     missing.length ? { ask: 'Is anything missing?', answer: 'Yes', tone: 'bad', why: `It needs ${list(missing)}.` } : { ask: 'Is anything missing?', answer: 'No', tone: 'good', why: 'Staging and production have every setting it needs.' },

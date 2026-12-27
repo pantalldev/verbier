@@ -135,3 +135,8 @@ section > .row, section > form { margin-top: 8px; } section > form + p { margin-
 }
 .row:empty { display: none; }
 .notice { padding: 8px 24px; background: var(--ground); border-bottom: 1px solid var(--line); }
+
+.add { margin-left: auto; font-size: 14px; }
+.repos { margin: 10px 0 0; padding: 0; list-style: none; border-top: 1px solid var(--line); }
+.repos li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 24px; padding: 12px 0; border-bottom: 1px solid var(--line); } .repos li > div:first-child { flex: 1 1 320px; min-width: 0; }
+.repos .ask { flex-basis: 100%; padding: 12px; background: var(--ground); border-radius: 3px; } .repos .ask p { margin-bottom: 8px; }

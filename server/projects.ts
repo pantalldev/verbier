@@ -1,7 +1,8 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { AppConfig } from './build.ts';
+import { connect, Unsuited, type Joining } from './connect.ts';
 import { Engine, type Options } from './engine.ts';
 import { git } from './git.ts';
 import { mergedAs, openPulls, postComment, slug } from './pulls.ts';
@@ -34,30 +35,48 @@ export async function add(from: string, guide?: string) {
   return id;
 }
 
+/** Starts one project. Its place in the list decides which ports it gets. */
+async function openOne(p: Entry & Partial<Options>, i: number, port: number, traffic: boolean): Promise<Project> {
+  const repo = join(home, p.id, 'repo');
+  const read = <T>(file: string): T | undefined => (p.guide ? JSON.parse(readFileSync(join(p.guide, file), 'utf8')) : undefined);
+  const recording = read<Recorded[]>('recording.json');
+  const github = slug(await git(repo, ['remote', 'get-url', 'origin']).catch(() => ''));
+  const main = await git(repo, ['symbolic-ref', '--short', 'HEAD']);
+  const releases = github && p.deploy ? new Releases({ app: github, appRepo: repo, main, deploy: p.deploy.repo, folder: p.deploy.folder, data: join(home, p.id), merged: () => engine.snapshot().changes.flatMap((c) => c.pull?.merged ?? []) }) : null;
+  const engine: Engine = new Engine({
+    ...(releases && { released: { settings: () => { const at = releases.view()?.envs; return at ? { staging: at.staging.settings, prod: at.production.settings } : null; } } }),
+    ...(github && { mergedAs: (n: number) => mergedAs(github, n), pulls: () => openPulls(repo, github), ...(p.comments && { post: (n: number, text: string) => postComment(github, n, text) }) }),
+    data: join(home, p.id), repo, main, follow: p.id !== 'corner-shop',
+    config: read<AppConfig>('verbier.json'), recording, settings: p.settings, ports: { staging: port + 20 + i, prod: port + 30 + i },
+  });
+  await engine.open();
+  releases?.start();
+  // For real projects, pretend visitors only look at pages. They never create anything.
+  const pages = recording?.filter((r) => r.method === 'GET').map((r) => r.path);
+  const visitors = new Traffic(() => engine.ports.prod, pages);
+  visitors.set(traffic && !releases);
+  return { id: p.id, name: p.name, engine, traffic: visitors, github, releases };
+}
+
+const DEMO: Entry & Partial<Options> = { id: 'corner-shop', name: 'Corner Shop (demo)', guide: null, settings: demoSettings };
 export async function openAll(port: number, traffic: boolean): Promise<Project[]> {
   mkdirSync(home, { recursive: true });
-  const shop = join(home, 'corner-shop');
-  await seed(join(shop, 'repo'));
-  const all: (Entry & Partial<Options>)[] = [{ id: 'corner-shop', name: 'Corner Shop (demo)', guide: null, settings: demoSettings }, ...entries()];
-  return Promise.all(all.map(async (p, i) => {
-    const repo = join(home, p.id, 'repo');
-    const read = <T>(file: string): T | undefined => (p.guide ? JSON.parse(readFileSync(join(p.guide, file), 'utf8')) : undefined);
-    const recording = read<Recorded[]>('recording.json');
-    const github = slug(await git(repo, ['remote', 'get-url', 'origin']).catch(() => ''));
-    const main = await git(repo, ['symbolic-ref', '--short', 'HEAD']);
-    const releases = github && p.deploy ? new Releases({ app: github, appRepo: repo, main, deploy: p.deploy.repo, folder: p.deploy.folder, data: join(home, p.id), merged: () => engine.snapshot().changes.flatMap((c) => c.pull?.merged ?? []) }) : null;
-    const engine: Engine = new Engine({
-      ...(releases && { released: { settings: () => { const at = releases.view()?.envs; return at ? { staging: at.staging.settings, prod: at.production.settings } : null; } } }),
-      ...(github && { mergedAs: (n: number) => mergedAs(github, n), pulls: () => openPulls(repo, github), ...(p.comments && { post: (n: number, text: string) => postComment(github, n, text) }) }),
-      data: join(home, p.id), repo, main, follow: p.id !== 'corner-shop',
-      config: read<AppConfig>('verbier.json'), recording, settings: p.settings, ports: { staging: port + 20 + i, prod: port + 30 + i },
-    });
-    await engine.open();
-    releases?.start();
-    // For real projects, pretend visitors only look at pages. They never create anything.
-    const pages = recording?.filter((r) => r.method === 'GET').map((r) => r.path);
-    const visitors = new Traffic(() => engine.ports.prod, pages);
-    visitors.set(traffic && !releases);
-    return { id: p.id, name: p.name, engine, traffic: visitors, github, releases };
-  }));
+  await seed(join(home, 'corner-shop', 'repo'));
+  return Promise.all([DEMO, ...entries()].map((p, i) => openOne(p, i, port, traffic)));
+}
+
+/** Adds a repository from GitHub and starts following it. */
+export async function joinUp(name: string, comments: boolean, port: number, traffic: boolean, show: (j: Joining) => void, stop?: AbortSignal, more: Partial<Parameters<typeof connect>[0]> = {}): Promise<Project> {
+  if (!/^[\w.-]+\/[\w.-]+$/.test(name)) throw new Unsuited('That isn’t the name of a repository.');
+  const had = entries(), taken = (id: string) => id === 'corner-shop' || had.some((e) => e.id === id) || existsSync(join(home, id, 'verbier.db')), base = name.split('/')[1].toLowerCase().replace(/[^a-z0-9-]+/g, '-');
+  const id = [base, `${base}-github`, name.toLowerCase().replace(/[^a-z0-9-]+/g, '-')].find((x) => !taken(x));
+  if (!id) throw new Unsuited('That project is already here.');
+  for (const e of had) if (slug(await git(join(home, e.id, 'repo'), ['remote', 'get-url', 'origin']).catch(() => '')) === name) throw new Unsuited('That project is already here.');
+  rmSync(join(home, id), { recursive: true, force: true }); // left by an attempt that was cut short
+  const { guide, settings } = await connect({ home, id, name, address: `https://github.com/${name}.git`, show, stop, ...more });
+  const given = Object.fromEntries(settings.map((s) => [s, 'check']));
+  const entry: Entry & Partial<Options> = { id, name, guide, ...(comments && { comments: true as const }) };
+  const project = await openOne({ ...entry, settings: { staging: given, prod: given } }, had.length + 1, port, traffic);
+  writeFileSync(list, JSON.stringify([...had, entry], null, 1));
+  return project;
 }

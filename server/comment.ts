@@ -27,7 +27,7 @@ export function comment(c: Change, blockers: Blocker[], merges = false): string 
     ...(r?.differences.length ? ['**What behaves differently**', '', ...r.differences.map((d) => `- ${d.serious ? '**Critical:** ' : ''}${safe(headline(d))}. ${safe(reach(d))}${verdict(d.key)}`), ''] : []),
     ...(minor.length ? [`<details><summary>${minor.length} smaller ${minor.length === 1 ? 'thing' : 'things'} from the code review</summary>`, '', ...minor.flatMap(one), '', '</details>', ''] : []),
     ...(r ? ['| Check | Result |', '|---|---|',
-      '| Unit tests | Passed |',
+      `| Unit tests | ${c.steps[1]?.note === 'None' ? 'None that can run here' : 'Passed'} |`,
       `| Compared with today | ${r.replayed} requests, ${r.replayed === r.same ? 'all the same' : `${r.replayed - r.same} different`} |`,
       `| Code review | ${c.review?.state === 'failed' ? 'Didn’t finish' : c.review?.skipped ? 'Not needed, only wording changed' : serious.length ? `${serious.length} serious` : 'Nothing serious found'} |`,
       `| Can be undone | ${r.undo.safe ? 'Yes' : 'No'} |`,

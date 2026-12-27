@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { ChangePage } from './Change.tsx';
 import { Environments } from './Environments.tsx';
+import { Join } from './Join.tsx';
 import { Pipeline } from './Pipeline.tsx';
 import { Releases } from './Releases.tsx';
 import { backend, useLive, type Act, type State } from './live.ts';
@@ -37,7 +38,7 @@ function List({ state }: { state: State }) {
                         <td className={s.bad ? 'bad' : ''}>{s.label}</td>
                         <td className={reviewed(c)[1]}>{reviewed(c)[0]}</td>
                         <td className={serious ? 'bad' : ''}>{effect(c)}</td>
-                        <td className={tests === 'failed' ? 'bad' : r?.testsEdited.length ? 'warn' : ''}>{tests === 'failed' ? 'Failed' : tests === 'passed' ? (r?.testsEdited.length ? 'Passed, edited' : 'Passed') : ''}</td>
+                        <td className={tests === 'failed' ? 'bad' : r?.testsEdited.length ? 'warn' : ''}>{tests === 'failed' ? 'Failed' : tests === 'passed' && c.steps[1].note === 'None' ? 'None' : tests === 'passed' ? (r?.testsEdited.length ? 'Passed, edited' : 'Passed') : ''}</td>
                         <td className={r && !r.undo.safe ? 'bad' : ''}>{r ? (r.undo.safe ? 'Yes' : 'No') : ''}</td>
                         <td className={r?.untested.length ? 'warn' : ''}>{r ? (!r.measured ? 'Not known' : r.untested.length ? `${r.changedLines - r.untested.length} of ${r.changedLines} lines` : 'All') : ''}</td>
                       </tr>
@@ -74,7 +75,7 @@ export function App() {
   };
 
   if (!state) return <p className="soft wait">{import.meta.env.MODE === 'pages' ? 'Loading…' : 'Connecting to the Verbier server…'}</p>;
-  const environments = hash === '/environments', pipeline = hash.startsWith('/github');
+  const environments = hash === '/environments', pipeline = hash.startsWith('/github'), adding = hash === '/add' && !state.demo;
   const change = state.changes.find((c) => c.id === decodeURIComponent(hash));
 
   return (
@@ -86,16 +87,18 @@ export function App() {
           {state.projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
         </select></>}
         <nav aria-label="Pages">
-          <a href="#" aria-current={!environments && !pipeline ? 'page' : undefined}>Changes</a>
+          <a href="#" aria-current={!environments && !pipeline && !adding ? 'page' : undefined}>Changes</a>
           <a href="#/environments" aria-current={environments ? 'page' : undefined}>{state.releases ? 'Releases' : 'Environments'}</a>
           <a href="#/github" aria-current={pipeline ? 'page' : undefined}>GitHub pipeline</a>
         </nav>
+        {!state.demo && <a className="add" href="#/add" aria-current={adding ? 'page' : undefined}>Add a project</a>}
         {state.demo && <><a className="source" href="https://github.com/pantalldev/verbier#tested-on-real-bugs">Tested on real bugs</a><a className="source" href="https://github.com/pantalldev/verbier">Source on GitHub</a></>}
         {!connected && <span className="bad">Reconnecting…</span>}
       </header>
       {state.demo && !pipeline && <p className="notice">This is a recorded run on a sample shop, with real findings and Claude’s real replies. The buttons work, and only change this browser tab.</p>}
       {error && <p className="error" role="alert">{error}</p>}
-      {pipeline ? <Pipeline path={hash.slice('/github/'.length)} root="#/github" />
+      {adding ? <Join open={(id) => { localStorage.setItem('project', id); setProject(id); location.hash = ''; }} />
+        : pipeline ? <Pipeline path={hash.slice('/github/'.length)} root="#/github" />
         : environments && state.releases ? <Releases line={state.releases} act={act} busy={busy} />
         : environments ? <Environments state={state} act={act} busy={busy} />
         : change ? <ChangePage key={`${state.project}/${change.id}`} change={change} state={state} act={act} busy={busy} />
