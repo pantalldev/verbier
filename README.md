@@ -74,7 +74,11 @@ The problems were planted to show each check working, so this table is a demonst
 
 ## Tested on real bugs
 
-Three open source releases that shipped with bugs users later reported. Each was compared with the version before it, first with ordinary requests, then with requests Claude wrote after reading the change. Every set of requests was published before it ran and wasn't edited.
+**[Ten real bugs](https://github.com/pantalldev/verbier-real-bugs), picked by rules published beforehand: ordinary requests caught 5, and adding “Test it harder” caught 6.** They shipped in releases of Express, Hono, Koa's router and other Node web libraries. Of the four missed, one was a response header, which Verbier doesn't compare, one needed cookies, which it doesn't keep, and one it noticed but failed to describe. For the last, it blocked the release without showing what the user had complained about.
+
+Before that, three single releases:
+
+Each of these also shipped with bugs that users reported. Each was compared with the version before it, first with ordinary requests, then with requests Claude wrote after reading the change. Every set of requests was published before it ran and wasn't edited.
 
 | Release | Ordinary requests | With “Test it harder” |
 |---|---|---|
@@ -82,7 +86,7 @@ Three open source releases that shipped with bugs users later reported. Each was
 | [json-server 0.9.0](https://github.com/pantalldev/verbier-json-server), 3 bugs | Caught 1 | Caught 2, and the third once the second was out of the way |
 | [Prism 4.6.0](https://github.com/pantalldev/verbier-prism), 1 bug | Missed | Missed |
 
-Only the serve-handler result is a fair test of “Test it harder”. Its bug was picked after Claude's instructions were fixed. Those instructions were written knowing what had been missed in the other two. One fair test isn't a catch rate. That first run also described the bug badly and blocked the release for partly the wrong reason. The report was fixed afterwards, and now shows it plainly without blocking.
+Only the serve-handler result is a fair test of “Test it harder”. Its bug was picked after Claude's instructions were fixed. Those instructions were written knowing what had been missed in the other two. That first run also described the bug badly and blocked the release for partly the wrong reason. The report was fixed afterwards, and now shows it plainly without blocking.
 
 So a comparison is only as good as the requests it replays. A clean result means nothing you replayed changed. It doesn’t mean there is no bug.
 
@@ -103,6 +107,7 @@ So a comparison is only as good as the requests it replays. A clean result means
 - Isolation uses the Mac's built-in sandbox, which Apple has deprecated. It doesn't limit memory or CPU, and the rule keeping apps off your Wi-Fi could be bypassed by hostile code. On Linux, only the image comparison is supported, not the interface.
 - Apps that need the internet, such as calling a live API, can't do that here yet.
 - All three environments are on one machine, and the shoppers and recorded requests are simulated.
+- It compares the status and content of replies, not their headers, and doesn't keep cookies between requests, so it can't follow a signed-in visitor.
 - It only sees differences that a request triggers, whether recorded or written by Claude. A crash can also hide other differences until it is fixed.
 - It watches for failed requests during a rollout. A wrong answer that returns successfully won't trigger an undo.
 - Settings are stored in a local file only you can read, not in a secrets manager.
