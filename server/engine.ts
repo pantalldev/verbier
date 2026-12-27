@@ -17,7 +17,7 @@ import { aim, aimer, type Reader, type Suggested } from './suggest.ts';
 import type { Answer, Blocker, Change, Decision, EnvName, EnvState, Event, Lesson, Release, Report, Risk, Step, Trial } from './types.ts';
 
 /** Raise this whenever the shape of a report changes. */
-const FORMAT = 11;
+const FORMAT = 12;
 
 export type Options = {
   data: string; repo: string;

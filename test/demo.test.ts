@@ -45,8 +45,10 @@ test('every recorded version has what its page needs', { skip }, async () => {
     assert.equal(v.answers.length, 3, `${id} ${n} answers`);
     assert.ok(v.code.includes('diff --git'), `${id} ${n} code`);
     assert.equal(!!v.rollout, v.change.report!.undo.safe, `${id} ${n} rollout`);
+    if (!n && d.state.changes.some((c) => c.id === id)) assert.ok(v.harder!.change.report!.aimed! > 0 && v.harder!.answers.length === 3, `${id} tested harder`);
     if (n || !d.state.changes.some((c) => c.id === id)) assert.equal(v.writing!.at(-1)!.status, 'ready', `${id} ${n} writing`);
   }
+  assert.ok(d.versions['uk-remote-shipping'][0].harder!.change.report!.differences.some((x) => x.broke), 'the crash is found before release');
   assert.equal(d.versions['uk-remote-shipping'][0].rollout!.at(-1)!.status, 'undone');
   assert.equal(d.versions['uk-remote-shipping'][1].rollout!.at(-1)!.status, 'live');
   const { b } = await open();

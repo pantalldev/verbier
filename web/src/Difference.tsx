@@ -6,7 +6,7 @@ import { headline, label, reach, sent } from './plain.ts';
 /** Marks the words that changed, so nobody has to play spot the difference. */
 function marked(html: string, changed: string): string {
   const start = Math.max(html.search(/<\/head>|<\/style>|<body/i), 0);
-  return changed.split('\n').filter((l) => l.length > 2 && !/^(\(nothing\)|\(What the page does|Same words)/.test(l)).slice(0, 20).reduce((page, line) => {
+  return changed.split('\n').filter((l) => l.length > 2 && !/^(\(nothing\)|\(What the page does|\(The rest is|Same words)/.test(l)).slice(0, 20).reduce((page, line) => {
     const safe = line.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
     const at = [safe, line].map((l) => page.indexOf(l, start)).find((i) => i >= 0);
     return at === undefined ? page : `${page.slice(0, at)}<mark style="background:#ffe08a;color:#1b2026">${page.slice(at, at + safe.length)}</mark>${page.slice(at + safe.length)}`;
@@ -28,6 +28,9 @@ function Pages({ url, words }: { url: string; words: { before: string; after: st
     </div>
   );
 }
+
+/** What a web status code means to someone who has never seen one. */
+const outcome = (code: string) => `${code === '0' ? 'No answer' : Number(code) >= 500 ? 'Crashes' : code === '404' ? 'Not found' : Number(code) >= 400 ? 'Refused' : 'Works'}${code === '0' ? '' : ` (${code})`}`;
 
 /** Six lines are enough to see what happened. The page itself is right above. */
 function short(text: string) {
@@ -76,7 +79,7 @@ export function Difference({ d, change: c, project, act, busy, base = 'Today' }:
       {example.length > 0 && <p className="sent"><span className="soft">For example, with</span> {example.map(([k, v]) => <span key={k}>{k} <b>{v}</b></span>)}</p>}
       <table>
         <thead><tr><th scope="col"><span className="sr">What</span></th><th scope="col">{base}</th><th scope="col">With this change</th></tr></thead>
-        <tbody>{d.fields.map((f) => <tr key={f.field}><th scope="row">{f.field === 'page' ? 'Wording' : label(f.field)}</th><td>{short(f.before)}</td><td><b>{short(f.after)}</b></td></tr>)}</tbody>
+        <tbody>{d.fields.map((f) => <tr key={f.field}><th scope="row">{f.field === 'page' ? 'Wording' : d.broke ? 'Result' : label(f.field)}</th><td>{d.broke ? outcome(f.before) : short(f.before)}</td><td><b>{d.broke ? outcome(f.after) : short(f.after)}</b></td></tr>)}</tbody>
       </table>
       <details><summary>Technical details</summary><pre>{d.title}{d.when ? `\nwhen ${d.when}` : ''}{'\n\n'}{d.example.method} {d.example.path}{raw && `\n${raw.length > 600 ? `${raw.slice(0, 600)}…` : raw}`}{'\n\n'}{d.fields.map((f) => `${f.field}: ${short(f.before)} -> ${short(f.after)}`).join('\n')}</pre></details>
     </article>

@@ -67,7 +67,7 @@ export const words = (html: string) => html
 function pageTitle({ before, after }: { before: string; after: string }): string {
   const first = (t: string) => t.split('\n')[0];
   const [a, b] = [first(before), first(after)];
-  if (a.length > 60 || b.length > 60 || a === 'Same words') return after.includes('when used') ? 'The page does something different when used' : 'The page looks different';
+  if (a.length > 60 || b.length > 60 || a === 'Same words') return after.includes('different order') ? 'The page is in a different order' : after.includes('when used') ? 'The page does something different when used' : 'The page looks different';
   if (a === '(nothing)') return `“${b}” was added to the page`;
   if (b === '(nothing)') return `“${a}” is gone from the page`;
   return `“${a}” is now “${b}”`;
@@ -79,9 +79,36 @@ function changedWords(a: string, b: string): [string, string] {
   const only = (p: string[], q: string[]) => p.filter((l) => !q.includes(l)).join('\n');
   const [before, after] = [only(x, y), only(y, x)];
   const SCRIPT = /<script[\s\S]*?<\/script>/gi, still = (html: string) => html.replace(SCRIPT, '');
+  const shared = (p: string[], q: string[]) => p.filter((l) => q.includes(l)).join('\n');
+  const moved = x.length === y.length || before || after ? shared(x, y) !== shared(y, x) && [...shared(x, y).split('\n')].sort().join() === [...shared(y, x).split('\n')].sort().join() : false;
   const acts = JSON.stringify(a.match(SCRIPT)) !== JSON.stringify(b.match(SCRIPT));
-  if (before || after) return [before || '(nothing)', `${after || '(nothing)'}${acts ? '\n(What the page does when used changed too)' : ''}`];
+  if (before || after) return [before || '(nothing)', `${after || '(nothing)'}${moved ? '\n(The rest is in a different order)' : ''}${acts ? '\n(What the page does when used changed too)' : ''}`];
+  if (moved) return ['Same words', 'Same words, in a different order'];
   return ['Same words', acts && still(a) === still(b) ? 'Same words, but what the page does when used changed' : 'Same words, but the layout or styling changed'];
+}
+
+type Move = { path: string; before: string; after: string };
+/** Puts lists that only changed order back in the old one, and notes the move. Otherwise one moved item looks like every field changing. */
+export function align(a: unknown, b: unknown, path: string, moves: Move[]): unknown {
+  if (Array.isArray(a) && Array.isArray(b)) {
+    let now: unknown[] = b;
+    const plain = (v: unknown) => v === null || typeof v !== 'object';
+    const names = (list: unknown[], key: string | null) => list.map((v) => JSON.stringify(key === null ? v : (v as Record<string, unknown>)[key]));
+    const keys = a.length < 2 || a.length !== b.length ? [] : [...a, ...b].every(plain) ? [null]
+      : [...a, ...b].some(plain) ? [] : Object.keys(a[0]).filter((k) => [...a, ...b].every((v) => k in v && plain(v[k]))).sort((x, y) => Number(y === 'id') - Number(x === 'id'));
+    const key = keys.find((k) => { const [x, y] = [names(a, k), names(b, k)]; return new Set(x).size === x.length && [...x].sort().join() === [...y].sort().join(); });
+    if (key !== undefined) {
+      const [x, y] = [names(a, key), names(b, key)];
+      if (x.join() !== y.join()) {
+        const tell = (list: string[]) => `${list.slice(0, 8).map((v) => show(JSON.parse(v))).join(', ')}${list.length > 8 ? ', …' : ''}`;
+        moves.push({ path, before: tell(x), after: tell(y) });
+        now = x.map((name) => b[y.indexOf(name)]);
+      }
+    }
+    return now.map((v, i) => align(a[i], v, `${path}${path && '.'}${i}`, moves));
+  }
+  if (a && b && typeof a === 'object' && typeof b === 'object' && !Array.isArray(a) && !Array.isArray(b)) return Object.fromEntries(Object.entries(b).map(([k, v]) => [k, align((a as Record<string, unknown>)[k], v, `${path}${path && '.'}${k}`, moves)]));
+  return b;
 }
 
 const facts = (req: Recorded, before: Reply): Flat => {
@@ -100,7 +127,7 @@ export function findRule(hit: Flat[], miss: Flat[], display: Show = show): strin
   // and of those that fit, the one that rules out the most unchanged requests is named.
   let best: { rule: string; ruledOut: number } | null = null;
   for (const [field, value] of hit[0]) {
-    if (typeof value !== 'string' || !hit.every((f) => f.get(field) === value)) continue;
+    if (typeof value !== 'string' || value.length > 60 || !hit.every((f) => f.get(field) === value)) continue;
     const rest = miss.filter((f) => f.get(field) === value);
     if (rest.length === miss.length || rest.length < 5 || rest.length <= (best?.ruledOut ?? 0)) continue;
     const other = simpleRule(hit, rest, display) ?? rangeRule(hit, rest, display);
@@ -128,7 +155,7 @@ function simpleRule(hit: Flat[], miss: Flat[], display: Show): string | null {
     const inside = hit.map((f) => f.get(field)), outside = miss.map((f) => f.get(field));
     if (inside.some((v) => v === undefined)) continue;
     if (![...inside, ...outside].every((v) => v === undefined || typeof v === 'number')) {
-      if (inside.every((v) => v === inside[0]) && !outside.includes(inside[0])) return `${plain(field)} is ${show(inside[0])}`;
+      if (inside.every((v) => v === inside[0]) && !outside.includes(inside[0]) && String(inside[0]).length <= 60) return `${plain(field)} is ${show(inside[0])}`;
       continue;
     }
     const others = outside.filter((v) => v !== undefined) as number[], nums = inside as number[];
@@ -146,17 +173,20 @@ export function compare(requests: Recorded[], before: Reply[], after: Reply[], i
   before = before.map(settle);
   after = after.map(settle);
   const display = shower(money);
+  const moves = new Map<number, Move[]>();
+  after = after.map((r, i) => { const found: Move[] = [], body = align(before[i].body, r.body, '', found); if (found.length) moves.set(i, found); return found.length ? { ...r, body } : r; });
   const groups = new Map<string, number[]>();
   const fieldsOf = (i: number) => {
     const a = flatten(before[i].body), b = flatten(after[i].body);
     const names = [...new Set([...a.keys(), ...b.keys()])].filter((f) => !ignore.includes(f.split('.').at(-1)!));
-    return names.filter((f) => a.get(f) !== b.get(f)).map((field) => {
+    const moved = (moves.get(i) ?? []).filter((m) => !ignore.includes(m.path.split('.').at(-1)!)).map((m) => ({ field: `${m.path || 'list'} order`, before: m.before, after: m.after, appeared: false, gone: false, zero: false }));
+    return [...moved, ...names.filter((f) => a.get(f) !== b.get(f)).map((field) => {
       let x = a.get(field), y = b.get(field);
       if (isPage(x) && isPage(y)) [x, y] = changedWords(x, y);
       let [was, now] = [display(x, field), display(y, field)];
       if (was === now && typeof x !== typeof y) [was, now] = [JSON.stringify(x) ?? was, JSON.stringify(y) ?? now]; // 1 and "1" look the same otherwise
       return { field, before: was, after: now, appeared: x === undefined, gone: y === undefined, zero: y === 0 };
-    });
+    })];
   };
   const broke = (i: number) => after[i].status !== before[i].status && (after[i].status >= 400 || after[i].status === 0);
   /** Reading back something saved by an earlier request that already differs is an echo, not a new difference. */

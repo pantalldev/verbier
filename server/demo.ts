@@ -73,19 +73,34 @@ async function visit(port: number): Promise<Version['shop']> {
   return { page, quotes };
 }
 
+const rest = (c: Change) => !['queued', 'checking', 'fixing'].includes(c.status) && (c.status !== 'sent_back' || !!c.problem);
 let today: Version['shop'] | undefined;
-async function capture(engine: Engine, id: string, writing: Frame[] | null = null, from?: Change['status']): Promise<Version> {
-  const change = structuredClone(engine.change(id));
+/** What the page shows about one set of findings. */
+async function findings(engine: Engine, id: string): Promise<Pick<Version, 'change' | 'pages' | 'answers'>> {
+  const change = structuredClone(engine.change(id)), since = Date.now();
   const pages = Object.fromEntries((change.report?.differences ?? []).flatMap((d) => (d.page === null ? [] : [[d.page, { before: engine.page(id, d.page, 'before')!, after: engine.page(id, d.page, 'after')! }]])));
+  for (const q of QUESTIONS) await turn(async () => { engine.ask(id, q); await until('an answer', () => engine.answers(id).every((a) => a.answer)); });
+  return { change, pages, answers: engine.answers(id).filter((a) => a.at >= since && !a.failed) };
+}
+
+async function capture(engine: Engine, id: string, writing: Frame[] | null = null): Promise<Version> {
   await engine.tryOut(id);
   const { before, after } = engine.snapshot().trials[id];
   today ??= await visit(before);
   const tried = await visit(after);
   await engine.stopTrial(id);
   const quotes = Object.fromEntries(Object.entries(tried.quotes).filter(([k, v]) => JSON.stringify(v) !== JSON.stringify(today!.quotes[k])));
-  for (const q of QUESTIONS) await turn(async () => { engine.ask(id, q); await until('an answer', () => engine.answers(id).every((a) => a.answer)); });
-  say(`Recorded “${change.title}”`);
-  return { change, code: await engine.code(id), pages, answers: engine.answers(id).filter((a) => a.head === change.head && !a.failed), shop: { page: tried.page, quotes }, rollout: null, writing, ...(from && { from }) };
+  const found = await findings(engine, id);
+  say(`Recorded “${found.change.title}”`);
+  return { ...found, code: await engine.code(id), shop: { page: tried.page, quotes }, rollout: null, writing };
+}
+
+/** The same version again, with requests Claude wrote for it. */
+async function harder(engine: Engine, id: string): Promise<NonNullable<Version['harder']>> {
+  const writing = await turn(() => { engine.harder(id); return film(engine, id, (c) => !c.aiming && rest(c)); });
+  if (!engine.change(id).report?.aimed) throw new Error(`Claude wrote no tests for ${id}`);
+  say(`Tested “${engine.change(id).title}” harder`);
+  return { ...await findings(engine, id), writing };
 }
 
 /** Approves everything, releases it, films the rollout, and puts production back as it was. */
@@ -101,7 +116,6 @@ async function ship(engine: Engine, id: string): Promise<Frame[]> {
   return frames;
 }
 
-const rest = (c: Change) => !['queued', 'checking', 'fixing'].includes(c.status) && (c.status !== 'sent_back' || !!c.problem);
 try {
   const [main, spare] = await Promise.all([shop('main'), shop('spare')]);
   const m = main.engine;
@@ -110,7 +124,7 @@ try {
   const state = { ...first, answers: {}, trials: {}, traffic: true, project: 'corner-shop', projects: [{ id: 'corner-shop', name: 'Corner Shop (demo)' }], isolation: '' } as unknown as Demo['state'];
   const ids = first.changes.map((c) => c.id);
   const versions: Demo['versions'] = {}, requests: Demo['requests'] = [];
-  const SHIPPABLE = ids.filter((id) => m.change(id).report?.undo.safe && id !== 'uk-remote-shipping');
+  const SHIPPABLE = ids.filter((id) => m.change(id).report?.undo.safe);
 
   const firstRollouts = (async () => {
     const s = spare.engine, films: Record<string, Frame[]> = {};
@@ -125,13 +139,13 @@ try {
   today = undefined;
   for (const id of ids.slice(0, 1)) versions[id] = [await capture(m, id)];
   await Promise.all(ids.slice(1).map(async (id) => { versions[id] = [await capture(m, id)]; }));
-  versions['uk-remote-shipping'][0].rollout = await ship(m, 'uk-remote-shipping');
+  await Promise.all(ids.map(async (id) => { versions[id][0].harder = await harder(m, id); }));
 
-  const fix = async (id: string, before: () => void = () => {}) => {
-    const from = m.change(id).status;
-    const writing = await turn(() => { before(); m.fix(id, ''); return film(m, id, rest); });
+  const fix = async (id: string) => {
+    for (const d of m.change(id).report!.differences) m.decide(id, d.key, d.serious ? 'wrong' : 'expected');
+    const writing = await turn(() => { m.fix(id, ''); return film(m, id, rest); });
     if (m.change(id).status !== 'ready') return say(`Claude could not fix ${id}: ${m.change(id).problem}`);
-    versions[id].push(await capture(m, id, writing, from));
+    versions[id].push(await capture(m, id, writing));
   };
   const request = async (text: string, reply?: string) => {
     let id = '';
@@ -148,10 +162,9 @@ try {
     requests.push(entry);
   };
   await Promise.all([
-    fix('discount-codes', () => { for (const d of m.change('discount-codes').report!.differences) m.decide('discount-codes', d.key, d.serious ? 'wrong' : 'expected'); }),
-    fix('clearer-order-totals'), fix('uk-remote-shipping'), request(FREE), request(VAGUE, REPLY),
+    fix('discount-codes'), fix('clearer-order-totals'), fix('uk-remote-shipping'), request(FREE), request(VAGUE, REPLY),
   ]);
-  for (const [id, list] of Object.entries(versions)) if (!list.at(-1)!.rollout && !SHIPPABLE.includes(id) || list.length > 1) if (list.at(-1)!.change.report?.undo.safe) list.at(-1)!.rollout = await ship(m, id);
+  for (const [id, list] of Object.entries(versions)) { const v = list.at(-1)!; if (v.writing && v.change.report?.undo.safe) v.rollout = await ship(m, id); }
   for (const [id, frames] of Object.entries(await firstRollouts)) versions[id][0].rollout = frames;
 
   requests.sort((a) => (a.reply ? 1 : -1));

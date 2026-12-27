@@ -53,3 +53,22 @@ test('of two patterns that both fit, the one with more evidence behind it is nam
   const lamps = Array.from({ length: 6 }, () => row('lamp', 'GB', 136)), others = [...[14, 14, 28, 28, 245, 245, 619, 619].map((s) => row('mug', 'US', s)), row('lamp', 'US', 136)];
   assert.equal(findRule(hit, [...lamps, ...others]), 'country is US and subtotal is 68');
 });
+
+test('a list in a new order is one difference, not one for every field', () => {
+  const [d] = compare([{ method: 'GET', path: '/' }], [{ status: 200, body: { files: [{ base: 'a/', type: 'dir', size: 1 }, { base: 'b.txt', type: 'file' }, { base: 'c/', type: 'dir' }] } }], [{ status: 200, body: { files: [{ base: 'b.txt', type: 'file' }, { base: 'c/', type: 'dir' }, { base: 'a/', type: 'dir', size: 1 }] } }], []);
+  assert.deepEqual(d.fields, [{ field: 'files order', before: 'a/, b.txt, c/', after: 'b.txt, c/, a/' }]);
+  assert.equal(d.serious, false);
+  const swapped = compare([{ method: 'GET', path: '/' }], [{ status: 200, body: [{ id: 1, n: 5 }, { id: 2, n: 6 }] }], [{ status: 200, body: [{ id: 2, n: 0 }, { id: 1, n: 5 }] }], [])[0];
+  assert.deepEqual(swapped.fields.map((f) => [f.field, f.after]), [['list order', '2, 1'], ['1.n', '0']], 'a change inside a moved item is still seen, on the right item');
+  assert.equal(swapped.serious, true);
+});
+
+test('a page in a new order is noticed, and a whole page is never used as a pattern', () => {
+  const page = (...items: string[]) => `<html><ul>${items.map((i) => `<li>${i}</li>`).join('')}</ul></html>`;
+  const go = (b: string, a: string) => compare([{ method: 'GET', path: '/' }], [{ status: 200, body: b }], [{ status: 200, body: a }], [])[0];
+  assert.equal(go(page('a', 'b'), page('b', 'a')).title, 'The page is in a different order');
+  assert.match(go(page('a', 'b', '9 B'), page('b', 'a')).fields[0].after, /The rest is in a different order/);
+  assert.doesNotMatch(go(page('a', 'b', '9 B'), page('a', 'b')).fields[0].after, /order/);
+  const long = 'x'.repeat(300), hit = Array.from({ length: 5 }, () => new Map([['result', long]])), miss = Array.from({ length: 5 }, () => new Map([['result', 'y']]));
+  assert.equal(findRule(hit, miss), null);
+});

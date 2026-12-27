@@ -10,9 +10,10 @@ AI can write code in minutes. Knowing whether that code is safe to release still
 
 1. **Ask.** “Offer free shipping in the US on orders over $50.” Claude writes it. If the request could mean different things, Claude asks instead of guessing.
 2. **Look.** Each difference is a sentence, such as *Shipping becomes $0.00, only seen when country is US and subtotal is $68.00*, with an example of today and after. You say whether each one is right.
-3. **Try it.** Use today’s version and the new one side by side, on throwaway data.
-4. **Ask about it.** Claude answers from the code and the findings. It can’t approve anything.
-5. **Release.** It goes to 5% of customers, then 50%, then everyone, and comes back by itself if it starts failing. You can undo it afterwards with one button.
+3. **Test it harder.** Claude reads the change and writes up to 25 requests aimed at its edges, such as an order with no postcode. Verbier runs them on both versions and shows what they found. Changes Claude writes get this automatically.
+4. **Try it.** Use today’s version and the new one side by side, on throwaway data.
+5. **Ask about it.** Claude answers from the code and the findings. It can’t approve anything.
+6. **Release.** It goes to 5% of customers, then 50%, then everyone, and comes back by itself if it starts failing. You can undo it afterwards with one button.
 
 ## Run it
 
@@ -65,17 +66,23 @@ A small shop with six changes, all written by Claude and all passing their own u
 | Discount codes | Large orders pay no tax | Comparing behaviour |
 | Gift wrapping | Prod is missing a key | Settings check |
 | Rename a column | The old version breaks, so there is no undo | Undo check |
-| Remote UK shipping | Crashes when the postcode is blank | Gradual rollout |
+| Remote UK shipping | Crashes when the postcode is blank | Test it harder, or the gradual rollout |
 | Home page wording | None | |
 | Faster product lookup | None | |
 
-The problems were planted to show each check working, so this table is a demonstration, not a measure of how many real bugs Verbier would catch.
+The problems were planted to show each check working, so this table is a demonstration, not a measure of how many real bugs Verbier would catch. “Test it harder” also found one that wasn't planted: the discount code “constructor” crashes the order.
 
 ## Tested on real bugs
 
-[json-server 0.9.0](https://github.com/pantalldev/verbier-json-server) shipped with three bugs that users reported. Replaying the examples from the previous version's README, Verbier would have blocked the release. It caught one of the three bugs and missed two that no example touched.
+Three open source releases that shipped with bugs users later reported. Each was compared with the version before it, first with ordinary requests, then with requests Claude wrote after reading the change. Every set of requests was published before it ran and wasn't edited.
 
-[Prism 4.6.0](https://github.com/pantalldev/verbier-prism) shipped with a bug that users reported. Verbier missed it. The examples in Prism’s own docs showed no differences, and with 60 more requests suggested by Claude, Verbier stopped the release for a different change, one that was deliberate.
+| Release | Ordinary requests | With “Test it harder” |
+|---|---|---|
+| [serve-handler 6.0.3](https://github.com/pantalldev/verbier-serve-handler), 1 bug | Missed | **Caught** |
+| [json-server 0.9.0](https://github.com/pantalldev/verbier-json-server), 3 bugs | Caught 1 | Caught 2, and the third once the second was out of the way |
+| [Prism 4.6.0](https://github.com/pantalldev/verbier-prism), 1 bug | Missed | Missed |
+
+Only the serve-handler result is a fair test of “Test it harder”. Its bug was picked after Claude's instructions were fixed. Those instructions were written knowing what had been missed in the other two. One fair test isn't a catch rate.
 
 So a comparison is only as good as the requests it replays. A clean result means nothing you replayed changed. It doesn’t mean there is no bug.
 
@@ -96,7 +103,7 @@ So a comparison is only as good as the requests it replays. A clean result means
 - Isolation uses the Mac's built-in sandbox, which Apple has deprecated. It doesn't limit memory or CPU, and the rule keeping apps off your Wi-Fi could be bypassed by hostile code. On Linux, only the image comparison is supported, not the interface.
 - Apps that need the internet, such as calling a live API, can't do that here yet.
 - All three environments are on one machine, and the shoppers and recorded requests are simulated.
-- It only sees differences the recorded requests trigger.
+- It only sees differences that a request triggers, whether recorded or written by Claude. A crash can also hide other differences until it is fixed.
 - It watches for failed requests during a rollout. A wrong answer that returns successfully won't trigger an undo.
 - Settings are stored in a local file only you can read, not in a secrets manager.
 - The page has no login and only answers on this machine.

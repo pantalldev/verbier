@@ -10,7 +10,9 @@ export type Version = {
   answers: Answer[]; rollout: Frame[] | null;
   shop: { page: string; quotes: Record<string, Reply> };
   /** How this version came to be, when Claude wrote it here, and the state it started from. */
-  writing: Frame[] | null; from?: Change['status'];
+  writing: Frame[] | null;
+  /** The same version after Claude wrote requests aimed at it. */
+  harder?: Pick<Version, 'change' | 'pages' | 'answers'> & { writing: Frame[] };
 };
 export type Demo = { at: number; state: Omit<State, 'demo'>; today: Version['shop']; versions: Record<string, Version[]>; requests: { id: string; text: string; reply?: string; question?: Version }[] };
 
@@ -21,7 +23,7 @@ const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 export function demo(file: string): Backend {
   const data: Promise<Demo> = fetch(file).then((r) => { if (!r.ok) throw new Error(String(r.status)); return r.json(); });
   let state: State, rec: Demo, playing = 0;
-  const at: Record<string, number> = {};
+  const at: Record<string, number> = {}, hard: Record<string, boolean> = {};
   const watchers = new Set<(s: State) => void>();
   const ready = data.then((d) => {
     rec = d;
@@ -37,7 +39,10 @@ export function demo(file: string): Backend {
   const find = (id: string) => state.changes.find((c) => c.id === id) ?? refuse('There is no change with that name.');
   const edit = (id: string, by: Partial<Change>) => { state.changes = state.changes.map((c) => (c.id === id ? { ...c, ...by, updated: Date.now() } : c)); };
   const log = (tone: Event['tone'], text: string, change: string | null, env: Event['env'] = null) => { state.events = [{ at: Date.now(), tone, text, change, env }, ...state.events]; };
-  const version = (id: string): Version | undefined => rec.versions[id]?.[at[id] ?? 0];
+  const version = (id: string): Version | undefined => {
+    const v = rec.versions[id]?.[at[id] ?? 0];
+    return v?.harder && hard[id] ? { ...v, ...v.harder, writing: v.writing } : v;
+  };
 
   /** Plays frames back. Long waits for Claude are shortened, rollouts run at their real speed. */
   async function play(id: string, frames: Frame[], longest: number, each: (f: Frame) => boolean) {
@@ -53,7 +58,9 @@ export function demo(file: string): Backend {
     }
   }
   async function write(id: string, frames: Frame[], then: Change) {
-    await play(id, frames, 900, (f) => { edit(id, { status: f.status, progress: f.progress, steps: f.steps, report: null, problem: null }); return true; });
+    // While Claude writes extra tests, the change keeps its earlier findings.
+    await play(id, frames, 900, (f) => { edit(id, f.status === 'ready' ? { aiming: true } : { aiming: false, status: f.status, progress: f.progress, steps: f.steps, report: null, problem: null }); return true; });
+    edit(id, { aiming: false });
     // Keep the visitor's own decisions where the real run kept them, never the ones made while recording.
     const mine = Object.entries(find(id).decisions).filter(([key]) => then.decisions[key]);
     edit(id, { ...structuredClone(then), decisions: Object.fromEntries(mine) });
@@ -133,10 +140,16 @@ export function demo(file: string): Backend {
       const asked = rec.requests.find((r) => r.id === id);
       if (c.problem && asked?.question) { const made = rec.versions[id][0]; edit(id, { status: 'fixing', progress: 'Claude is reading the code', problem: null }); void write(id, made.writing!, made.change); return; }
       const next = rec.versions[id]?.[(at[id] ?? 0) + 1] ?? refuse(LOCAL);
-      if (next.from === 'undone' && c.status !== 'undone') refuse('In this recording, Claude fixes it after it has been released and taken back. Release it to see why.');
+      if (c.status !== 'undone' && !c.report?.differences.some((d) => d.serious) && c.report?.undo.safe) refuse('In this recording, Claude fixes it once something wrong has been found. Test it harder, or release it, to see what.');
       at[id] = (at[id] ?? 0) + 1;
+      hard[id] = false;
       edit(id, { status: 'fixing', progress: 'Claude is reading the evidence', report: null });
       void write(id, next.writing!, next.change);
+    } else if (verb === 'harder') {
+      const more = rec.versions[id]?.[at[id] ?? 0]?.harder ?? refuse(LOCAL);
+      if (c.aiming || hard[id]) refuse('It has already been tested harder.');
+      edit(id, { aiming: true });
+      void wait(2500).then(() => { hard[id] = true; return write(id, more.writing, more.change); });
     } else if (verb === 'ask') {
       const answer = v?.answers.find((a) => a.question === b.question) ?? refuse(LOCAL);
       const put = (a: Answer) => { state.answers = { ...state.answers, [id]: [...(state.answers[id] ?? []).filter((x) => x.question !== a.question), a] }; };

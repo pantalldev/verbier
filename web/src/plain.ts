@@ -18,9 +18,14 @@ export function headline(d: Difference): string {
   const page = d.fields.find((f) => f.field === 'page');
   if (page) {
     const [a, b] = [page.before.split('\n')[0], page.after.split('\n')[0]];
-    if (page.before === 'Same words') return page.after.includes('when used') ? 'The page does something different when someone uses it' : 'The page looks different, with the same words';
+    if (page.before === 'Same words') return page.after.includes('different order') ? 'The page says the same things in a different order' : page.after.includes('when used') ? 'The page does something different when someone uses it' : 'The page looks different, with the same words';
     if (a.length > 70 || b.length > 70) return 'The wording on the page changes';
     return a === '(nothing)' ? `The page also says “${b}”` : b === '(nothing)' ? `The page no longer says “${a}”` : `The page says “${b}” instead of “${a}”`;
+  }
+  const order = d.fields.find((f) => f.field.endsWith(' order') && f.field !== 'order');
+  if (order) {
+    const what = label(order.field.slice(0, -6)), rest = labels(d, (f) => !f.field.endsWith(' order'));
+    return `The ${what} ${what.endsWith('s') ? 'come' : 'comes'} in a different order${rest.length ? `, and ${some(rest)} ${rest.length > 1 ? 'change' : 'changes'}` : ''}`;
   }
   const dropped = labels(d, (f) => zero(f.after) && !NONE.includes(f.before));
   if (dropped.length) return `${upper(some(dropped))} ${dropped.length > 1 ? 'become' : 'becomes'} ${d.fields.find((f) => zero(f.after))!.after}`;

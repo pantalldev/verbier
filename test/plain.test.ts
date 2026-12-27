@@ -19,6 +19,7 @@ test('each kind of difference is said in words anyone can follow', () => {
   assert.equal(headline(one(page('Hi', 'a()'), page('Hi', 'b()'))), 'The page does something different when someone uses it');
   assert.match(one(page('Hi', 'a()'), page('Hello', 'b()')).fields[0].after, /^Hello\n\(What the page does/, 'a script change is not hidden by a wording change');
   assert.doesNotMatch(one(page('Hi', 'a()'), page('Hello', 'a()')).fields[0].after, /when used/);
+  assert.equal(headline(one({ files: ['a', 'b'] }, { files: ['b', 'a'] })), 'The files come in a different order');
   assert.equal(reach(one({ shipping: 1900 }, { shipping: 3400 })), 'Seen in 1 of 1 test requests. Added up, that is $15.00 more shipping.');
 });
 
