@@ -72,7 +72,7 @@ export function Difference({ d, change: c, project, act, busy, base = 'Today' }:
       )}
       {decision?.why && <p>Reason given: {decision.why}</p>}
       {c && d.page !== null && <Pages url={`${project}/${path}/page/${d.page}`} words={d.fields.find((f) => f.field === 'page') ?? { before: '', after: '' }} />}
-      {d.header && <p className="soft">{purpose(d.fields[0].field)}</p>}
+      {d.header && <p className="soft">{d.fields.length > 1 ? 'Extra information sent along with the reply. Visitors don’t see it, but it can change how browsers and other programs behave.' : purpose(d.fields[0].field)}</p>}
       {d.aim && <p className="soft">Found by a request Claude wrote for this change: {d.aim}</p>}
       {example.length > 0 && <p className="sent"><span className="soft">For example, with</span> {example.map(([k, v]) => <span key={k}>{k} <b>{v}</b></span>)}</p>}
       <table>

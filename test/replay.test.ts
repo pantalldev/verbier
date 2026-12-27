@@ -57,8 +57,8 @@ const one = (a: Reply, b: Reply, ignore: string[] = []) => compare([get], [a], [
 
 test('a header is reported once, and only stops a release when it protects someone', () => {
   const many = compare([get, get, get], [1, 2, 3].map((n) => reply({ vary: 'Origin', 'x-n': `${n}` })), [4, 5, 6].map((n) => reply({ 'x-n': `${n}` })), []);
-  assert.deepEqual(many.map((d) => [d.title, d.count, d.serious, d.fields[0].after]), [['Header vary is missing', 3, false, '(not there)'], ['Header x-n changed', 3, false, '4']]);
-  assert.equal(affected(many), 3, 'three requests, not six');
+  assert.deepEqual(many.map((d) => [d.title, d.count, d.serious, d.fields[0].after]), [['Headers vary, x-n changed', 3, false, '(not there)']]);
+  assert.equal(affected(many), 3, 'three requests, each counted once');
   assert.equal(one(reply({ 'x-frame-options': 'DENY' }), reply({}))[0].serious, true);
   assert.equal(one(reply({}), reply({ 'x-frame-options': 'DENY' }))[0].serious, false);
   assert.equal(one(reply({ 'set-cookie sid': 'httponly; path=/' }), reply({ 'set-cookie sid': 'path=/' }))[0].serious, true);
@@ -74,6 +74,20 @@ test('headers that change by themselves, or because the reply failed, are not di
   const refused = one(reply({ 'x-app': 'ran' }, 404), reply({}, 414));
   assert.deepEqual(refused.map((d) => d.title), ['Requests are now refused', 'Header x-app is missing']);
   assert.equal(affected(refused), 1);
+});
+
+test('headers with one cause are one difference, and a protection is never buried among them', () => {
+  const lost = one(reply({ etag: 'set', 'cache-control': 'public', 'x-frame-options': 'DENY', 'set-cookie a': 'no limits' }), reply({}));
+  assert.deepEqual(lost.map((d) => [d.title, d.serious, d.overlap]), [['Header x-frame-options is missing', true, 1], ['Header set-cookie a is missing', true, 1], ['Headers cache-control, etag are missing', false, undefined]].map(([a, b, c]) => [a, b, c]));
+  assert.equal(affected(lost), 1);
+  assert.equal(headline(lost[2]), '2 behind-the-scenes details are missing: cache-control and etag');
+});
+
+test('naming the usual encoding of JSON is not a change', async (t) => {
+  const type = async (value: string) => replay(await serve(t, (_, res) => res.writeHead(200, { 'content-type': value }).end('{}')), [get]);
+  const plain = await type('application/json');
+  assert.deepEqual(compare([get], plain, await type('application/json;charset=UTF-8'), []), []);
+  assert.equal(compare([get], plain, await type('text/html; charset=utf-8'), []).length, 1);
 });
 
 test('a different success is explained instead of left blank', () => {

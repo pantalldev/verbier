@@ -29,10 +29,13 @@ export const affected = (differences: Difference[]) => differences.reduce((n, d)
 const PASSING = new Set(['date', 'connection', 'keep-alive', 'transfer-encoding', 'content-length', 'age', 'expires', 'server-timing', 'x-response-time']);
 const PRESENT = new Set(['etag', 'last-modified']);
 
+/** JSON is always UTF-8, so saying so changes nothing. */
+const kind = (type: string) => { const [what, ...rest] = type.toLowerCase().split(';').map((s) => s.trim()).filter(Boolean); return [what, ...rest.filter((r) => !(r === 'charset=utf-8' && /[/+]json$/.test(what ?? '')))].join('; '); };
+
 /** The headers worth comparing. A cookie's value is a secret and always new, so only its name and rules are kept. */
 export function told(headers: Headers): Record<string, string> {
   const out: Record<string, string> = {};
-  for (const [name, value] of headers) if (name !== 'set-cookie' && !PASSING.has(name)) out[name] = PRESENT.has(name) ? 'set' : value;
+  for (const [name, value] of headers) if (name !== 'set-cookie' && !PASSING.has(name)) out[name] = PRESENT.has(name) ? 'set' : name === 'content-type' ? kind(value) : value;
   for (const c of headers.getSetCookie().map(parse)) out[`set-cookie ${c.name}`] = c.gone ? 'removed' : c.rules;
   return out;
 }
@@ -253,13 +256,22 @@ export function compare(requests: Recorded[], before: Reply[], after: Reply[], i
     }
   });
   const only = new Set<number>();
-  const about = [...headers].map(([key, hits]): Difference => {
-    const i = hits[0], name = key.slice(7).replace(/[+-]$/, ''), [x, y] = [before[i].headers![name], after[i].headers![name]];
+  const named = (key: string) => key.slice(7).replace(/[+-]$/, '');
+  const serious = (key: string, hits: number[]) => hits.some((h) => weaker(named(key), before[h].headers![named(key)], after[h].headers![named(key)]));
+  // Headers that changed on exactly the same requests almost always have one cause, so they are one thing to decide.
+  const together = new Map<string, { keys: string[]; hits: number[] }>();
+  for (const [key, hits] of headers) {
+    const alone = named(key).startsWith('set-cookie ') || serious(key, hits), set = alone ? key : hits.join();
+    together.set(set, { keys: [...(together.get(set)?.keys ?? []), key].sort(), hits });
+  }
+  const about = [...together.values()].map(({ keys, hits }): Difference => {
+    const i = hits[0], fields = keys.map((k) => ({ field: `header ${named(k)}`, before: show(before[i].headers![named(k)]), after: show(after[i].headers![named(k)]) }));
+    const ways = new Set(keys.map((k) => (k.endsWith('+') ? 'new' : k.endsWith('-') ? 'missing' : 'changed'))), way = ways.size > 1 ? 'changed' : [...ways][0];
     const again = hits.filter((h) => touched.has(h) || only.has(h)).length;
     hits.forEach((h) => only.add(h));
     return {
-      key, title: `Header ${name} ${x === undefined ? 'is new' : y === undefined ? 'is missing' : 'changed'}`, when: null, header: true, count: hits.length, ...(again && { overlap: again }), total: requests.length,
-      fields: [{ field: `header ${name}`, before: show(x), after: show(y) }], example: requests[i], broke: false, serious: hits.some((h) => weaker(name, before[h].headers![name], after[h].headers![name])),
+      key: keys.join(), title: `Header${keys.length > 1 ? 's' : ''} ${keys.map(named).join(', ')} ${way === 'changed' ? way : `${keys.length > 1 ? 'are' : 'is'} ${way}`}`, when: null, header: true, count: hits.length, ...(again && { overlap: again }), total: requests.length,
+      fields, example: requests[i], broke: false, serious: keys.some((k) => serious(k, hits)),
       impact: [], page: null, learned: hits.some((h) => h >= lessonsFrom),
     };
   }).sort((a, b) => Number(b.serious) - Number(a.serious) || a.count - b.count);

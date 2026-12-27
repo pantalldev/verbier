@@ -29,7 +29,9 @@ export function headline(d: Difference): string {
   if (d.header) {
     const [f] = d.fields, name = headerName(f.field);
     if (f.field.startsWith('header set-cookie ')) return f.before === '(not there)' ? `It sets a new ${name}` : f.after === '(not there)' ? `The ${name} is no longer set` : f.after === 'removed' ? `The ${name} is deleted` : `The rules for the ${name} change`;
-    return `A behind-the-scenes detail ${f.before === '(not there)' ? 'is new' : f.after === '(not there)' ? 'is missing' : 'changes'}: ${name}`;
+    const n = d.fields.length, all = (side: 'before' | 'after') => d.fields.every((x) => x[side] === '(not there)');
+    const [what, be, change] = n > 1 ? [`${n} behind-the-scenes details`, 'are', 'change'] : ['A behind-the-scenes detail', 'is', 'changes'];
+    return `${what} ${all('before') ? `${be} new` : all('after') ? `${be} missing` : change}: ${some(d.fields.map((x) => headerName(x.field)))}`;
   }
   const status = d.fields.find((f) => f.field === 'reply status');
   if (status && Number(status.before) >= 400) return 'Something that is refused today would work';
