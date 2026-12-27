@@ -4,15 +4,18 @@ import { fileURLToPath } from 'node:url';
 import type { AppConfig } from './build.ts';
 import { Engine, type Options } from './engine.ts';
 import { git } from './git.ts';
-import { openPulls, postComment, slug } from './pulls.ts';
+import { mergedAs, openPulls, postComment, slug } from './pulls.ts';
+import { Releases } from './releases.ts';
 import { demoSettings, seed, type Recorded } from './seed.ts';
 import { Traffic } from './traffic.ts';
 
 export const home = process.env.VERBIER_DATA ?? fileURLToPath(new URL('../.data', import.meta.url));
 type Entry = { id: string; name: string; guide: string | null;
   /** Post results on its pull requests, from the GitHub login on this computer. */
-  comments?: true };
-export type Project = { id: string; name: string; engine: Engine; traffic: Traffic; github: string | null };
+  comments?: true;
+  /** The repository that says what runs where, when GitHub does the releasing: "owner/name", and this app's folder in it. */
+  deploy?: { repo: string; folder: string } };
+export type Project = { id: string; name: string; engine: Engine; traffic: Traffic; github: string | null; releases: Releases | null };
 
 const list = join(home, 'projects.json');
 const entries = (): Entry[] => (existsSync(list) ? JSON.parse(readFileSync(list, 'utf8')) : []);
@@ -41,16 +44,20 @@ export async function openAll(port: number, traffic: boolean): Promise<Project[]
     const read = <T>(file: string): T | undefined => (p.guide ? JSON.parse(readFileSync(join(p.guide, file), 'utf8')) : undefined);
     const recording = read<Recorded[]>('recording.json');
     const github = slug(await git(repo, ['remote', 'get-url', 'origin']).catch(() => ''));
-    const engine = new Engine({
-      ...(github && { pulls: () => openPulls(repo, github), ...(p.comments && { post: (n: number, text: string) => postComment(github, n, text) }) }),
-      data: join(home, p.id), repo, main: await git(repo, ['symbolic-ref', '--short', 'HEAD']), follow: p.id !== 'corner-shop',
+    const main = await git(repo, ['symbolic-ref', '--short', 'HEAD']);
+    const releases = github && p.deploy ? new Releases({ app: github, appRepo: repo, main, deploy: p.deploy.repo, folder: p.deploy.folder, data: join(home, p.id), merged: () => engine.snapshot().changes.flatMap((c) => c.pull?.merged ?? []) }) : null;
+    const engine: Engine = new Engine({
+      ...(releases && { released: { settings: () => { const at = releases.view()?.envs; return at ? { staging: at.staging.settings, prod: at.production.settings } : null; } } }),
+      ...(github && { mergedAs: (n: number) => mergedAs(github, n), pulls: () => openPulls(repo, github), ...(p.comments && { post: (n: number, text: string) => postComment(github, n, text) }) }),
+      data: join(home, p.id), repo, main, follow: p.id !== 'corner-shop',
       config: read<AppConfig>('verbier.json'), recording, settings: p.settings, ports: { staging: port + 20 + i, prod: port + 30 + i },
     });
     await engine.open();
+    releases?.start();
     // For real projects, pretend visitors only look at pages. They never create anything.
     const pages = recording?.filter((r) => r.method === 'GET').map((r) => r.path);
     const visitors = new Traffic(() => engine.ports.prod, pages);
-    visitors.set(traffic);
-    return { id: p.id, name: p.name, engine, traffic: visitors, github };
+    visitors.set(traffic && !releases);
+    return { id: p.id, name: p.name, engine, traffic: visitors, github, releases };
   }));
 }

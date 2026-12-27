@@ -101,3 +101,26 @@ test('a pull request gets one comment, updated only when something changed, with
   assert.match(posts[1][1], /Ready for staging[\s\S]*Accepted/);
   assert.doesNotMatch(posts[1][1], /My private reason/);
 });
+
+test('when GitHub does the releasing, only what was checked can be merged, and the main branch is followed', async (t) => {
+  let open: Pull[] = [], into: string | null = null, asked = 0;
+  const { engine, repo } = await setup(t, sample('discount-codes'), 20, undefined, undefined, undefined, { pulls: async () => open, released: { settings: () => null }, mergedAs: async () => { if (!asked++) throw new Error('offline'); return into; } });
+  const head = await git(repo, ['rev-parse', 'discount-codes']);
+  await git(repo, ['update-ref', 'refs/remotes/origin/main', 'main']);
+  open = [{ number: 7, head, author: 'a', title: 'Discounts', says: '', url: 'https://github.com/a/b/pull/7', branch: 'discount-codes' }];
+  await engine.scan(); await engine.settled();
+  assert.throws(() => engine.mergeable('pr-7'), /./, 'a difference nobody decided on stops it');
+  for (const d of engine.change('pr-7').report!.differences) engine.decide('pr-7', d.key, 'expected', 'Meant to');
+  assert.deepEqual(engine.mergeable('pr-7'), { number: 7, head, title: 'Discounts' });
+  await assert.rejects(engine.toStaging('pr-7'), /through GitHub/);
+  assert.throws(() => engine.undo(), /through GitHub/);
+  open = []; into = head;
+  await git(repo, ['update-ref', 'refs/remotes/origin/main', head]);
+  await engine.scan();
+  assert.deepEqual([engine.change('pr-7').pull!.closed, engine.change('pr-7').pull!.merged], [true, undefined], 'GitHub could not say, so nothing is guessed');
+  await engine.scan();
+  assert.equal(engine.change('pr-7').pull!.merged, head);
+  assert.equal(engine.env('prod').live.sha, head, 'new changes are now compared with it');
+  assert.equal(engine.snapshot().changes.length, 1);
+  assert.throws(() => engine.mergeable('pr-7'), /closed/);
+});

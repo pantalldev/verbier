@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { ChangePage } from './Change.tsx';
 import { Environments } from './Environments.tsx';
 import { Pipeline } from './Pipeline.tsx';
+import { Releases } from './Releases.tsx';
 import { backend, useLive, type Act, type State } from './live.ts';
 import { effect, reviewed } from './plain.ts';
 import { GROUPS, standing, type Group } from './status.ts';
@@ -86,7 +87,7 @@ export function App() {
         </select></>}
         <nav aria-label="Pages">
           <a href="#" aria-current={!environments && !pipeline ? 'page' : undefined}>Changes</a>
-          <a href="#/environments" aria-current={environments ? 'page' : undefined}>Environments</a>
+          <a href="#/environments" aria-current={environments ? 'page' : undefined}>{state.releases ? 'Releases' : 'Environments'}</a>
           <a href="#/github" aria-current={pipeline ? 'page' : undefined}>GitHub pipeline</a>
         </nav>
         {state.demo && <><a className="source" href="https://github.com/pantalldev/verbier#tested-on-real-bugs">Tested on real bugs</a><a className="source" href="https://github.com/pantalldev/verbier">Source on GitHub</a></>}
@@ -95,6 +96,7 @@ export function App() {
       {state.demo && !pipeline && <p className="notice">This is a recorded run on a sample shop, with real findings and Claude’s real replies. The buttons work, and only change this browser tab.</p>}
       {error && <p className="error" role="alert">{error}</p>}
       {pipeline ? <Pipeline path={hash.slice('/github/'.length)} root="#/github" />
+        : environments && state.releases ? <Releases line={state.releases} act={act} busy={busy} />
         : environments ? <Environments state={state} act={act} busy={busy} />
         : change ? <ChangePage key={`${state.project}/${change.id}`} change={change} state={state} act={act} busy={busy} />
         : <List state={state} />}

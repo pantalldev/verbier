@@ -63,6 +63,11 @@ main > section { margin-top: 28px; } main > .row { margin-top: 12px; }
 .stages li { display: grid; padding: 10px 14px; border-top: 3px solid var(--line); margin-top: -1px; } .stages li + li { border-left: 1px solid var(--line); }
 .stages span { color: var(--soft); }
 .stages .good { border-top-color: var(--good); color: inherit; } .stages .bad { border-top-color: var(--bad); color: inherit; } .stages .bad span { color: var(--bad); }
+.stages.five { grid-template-columns: repeat(5, 1fr); }
+.line { display: grid; grid-template-columns: repeat(3, 1fr); margin-top: 20px; border: 1px solid var(--line); border-radius: 3px; }
+.line > li { display: grid; align-content: start; gap: 10px; padding: 14px 16px; min-width: 0; } .line > li + li { border-left: 1px solid var(--line); }
+.line h2 + p { margin-top: -10px; } .line .version { display: grid; padding: 10px 0; border-block: 1px solid var(--line); }
+.move { display: grid; gap: 8px; padding: 12px; background: var(--ground); border-radius: 3px; } .move ul { margin: 0; padding-left: 18px; list-style: disc; }
 main > .action { display: grid; gap: 14px; margin-top: 16px; padding: 16px 18px; background: var(--ground); border-radius: 3px; }
 .action p { max-width: 80ch; white-space: pre-line; } .action > .row > button { padding: 7px 14px; }
 .action label { display: block; margin-bottom: 4px; } .action form .row { margin-top: 8px; }
@@ -97,7 +102,8 @@ main > .action { display: grid; gap: 14px; margin-top: 16px; padding: 16px 18px;
 
 @media (max-width: 640px) {
   main { padding: 20px 16px 48px; } .bar { padding: 8px 16px 0; } .bar nav { flex-basis: 100%; } .bar nav a { padding: 6px 0; }
-  .stages { grid-template-columns: 1fr 1fr; } .stages li:nth-child(3) { border-left: 0; }
+  .line { grid-template-columns: 1fr; } .line > li + li { border-left: 0; border-top: 1px solid var(--line); }
+  .stages, .stages.five { grid-template-columns: 1fr 1fr; } .stages li:nth-child(3) { border-left: 0; }
   .diff header { flex-direction: column; } .diff th:first-child { width: 72px; } .pages { grid-template-columns: 1fr; }
 }
 @media (max-width: 640px) { .diff thead th { white-space: normal; } .diff th, .diff td { padding-right: 8px; } }
@@ -113,6 +119,7 @@ pre.plain { padding: 0; margin: 0; background: none; }
 .pending { margin-top: 16px; } h1 + .says { margin-top: 6px; } .says + .says { margin-top: 6px; }
 button.danger { border-color: var(--bad); color: var(--bad); }
 .answers { margin-top: 6px; } .answers th { width: 250px; } .answers td:nth-child(2) { width: 120px; }
+.answers.rules th { width: 160px; } .answers.rules td { width: auto; }
 .sent { display: flex; flex-wrap: wrap; gap: 0 14px; margin-top: 8px; }
 .asked { margin: 8px 0 12px; } .asked div { padding: 10px 0; border-bottom: 1px solid var(--line); } .asked dt { font-weight: 600; } .asked dd { margin: 2px 0 0; max-width: 80ch; white-space: pre-line; }
 section > .row, section > form { margin-top: 8px; } section > form + p { margin-top: 6px; }

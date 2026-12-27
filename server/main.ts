@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { Refused } from './engine.ts';
 import { isolation } from './isolate.ts';
 import { openAll, type Project } from './projects.ts';
+import { Declined } from './releases.ts';
 import type { EnvName } from './types.ts';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -16,10 +17,11 @@ const find = (id: string): Project => { const p = projects.find((p) => p.id === 
 const types: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.woff': 'font/woff', '.svg': 'image/svg+xml' };
 const watchers = new Map<ServerResponse, Project>();
 const names = projects.map(({ id, name, github }) => ({ id, name, ...(github && { github }) }));
-const state = (p: Project) => `data: ${JSON.stringify({ ...p.engine.snapshot(), traffic: p.traffic.on, project: p.id, projects: names, isolation })}\n\n`;
+const state = (p: Project) => `data: ${JSON.stringify({ ...p.engine.snapshot(), ...(p.releases && { releases: p.releases.view() ?? 'reading' }), traffic: p.traffic.on, project: p.id, projects: names, isolation })}\n\n`;
 const push = () => { for (const [w, p] of watchers) w.write(state(p)); };
 let soon: NodeJS.Timeout | undefined;
-for (const p of projects) p.engine.on('update', () => (soon ??= setTimeout(() => { soon = undefined; push(); }, 60)));
+const refresh = () => (soon ??= setTimeout(() => { soon = undefined; push(); }, 60));
+for (const p of projects) { p.engine.on('update', refresh); p.releases?.on('update', refresh); }
 const beat = setInterval(push, 1000);
 
 async function body(req: IncomingMessage): Promise<Record<string, unknown>> {
@@ -29,9 +31,14 @@ async function body(req: IncomingMessage): Promise<Record<string, unknown>> {
 }
 const envName = (v: unknown): EnvName => { if (v === 'staging' || v === 'prod') return v; throw new Refused('Unknown environment.'); };
 
-async function act({ engine, traffic }: Project, path: string, b: Record<string, unknown>) {
-  const [, what, id = '', verb] = /^\/(change|undo|traffic|setting)(?:\/([^/]+)\/(\w+))?$/.exec(path) ?? [];
+async function act({ engine, traffic, releases }: Project, path: string, b: Record<string, unknown>) {
+  const [, what, id = '', verb] = /^\/(change|undo|traffic|setting|release|finish|cancel)(?:\/([^/]+)\/(\w+))?$/.exec(path) ?? [];
   const name = decodeURIComponent(id);
+  const line = () => { if (!releases) throw new Refused('This project isn’t released through GitHub.'); return releases; };
+  if (what === 'release') { if (b.to !== 'staging' && b.to !== 'production') throw new Refused('Unknown environment.'); return line().release(b.to, typeof b.digest === 'string' ? b.digest : undefined); }
+  if (what === 'finish') { await line().finish(Number(b.number)); return void line().look().catch(() => {}); }
+  if (what === 'cancel') return line().cancel(Number(b.number));
+  if (verb === 'merge') { const m = engine.mergeable(name); await line().merge(m.number, m.head, m.title); await engine.scan().catch(() => {}); return void line().look().catch(() => {}); }
   if (what === 'undo') return engine.undo();
   if (what === 'traffic') return traffic.set(b.on === true);
   if (what === 'setting') return engine.setSetting(envName(b.env), String(b.key), String(b.value ?? ''));
@@ -76,7 +83,7 @@ const server = createServer(async (req, res) => {
     if (!file.startsWith(web) || !existsSync(file) || !extname(file)) return void res.writeHead(404).end('Not found');
     res.writeHead(200, { 'content-type': types[extname(file)] ?? 'application/octet-stream', 'content-security-policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://raw.githubusercontent.com; frame-src 'self' http://127.0.0.1:*; frame-ancestors 'none'" }).end(readFileSync(file));
   } catch (err) {
-    if (err instanceof Refused) return json(409, { error: err.message });
+    if (err instanceof Refused || err instanceof Declined) return json(409, { error: err.message });
     console.error(err);
     json(500, { error: 'Something went wrong. The details are in the terminal.' });
   }
@@ -91,6 +98,6 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, async ()
   clearInterval(beat);
   server.close();
   server.closeAllConnections();
-  await Promise.all(projects.map((p) => p.engine.close()));
+  await Promise.all(projects.flatMap((p) => [p.engine.close(), p.releases?.close()]));
   process.exit(0);
 });

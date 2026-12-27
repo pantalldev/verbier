@@ -29,7 +29,9 @@ export type Change = {
   /** What Claude says it did, when it wrote this version. */
   wrote?: string | null;
   /** The pull request it came from. */
-  pull?: { number: number; url: string; branch: string; closed?: true };
+  pull?: { number: number; url: string; branch: string; closed?: true;
+    /** The commit it became on the main branch. */
+    merged?: string | null };
   /** What reading the code turned up. */
   review?: Review;
   /** Claude is writing extra requests for it. */

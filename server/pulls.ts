@@ -23,6 +23,13 @@ export async function openPulls(repo: string, name: string): Promise<Pull[]> {
   return pulls.filter((_, i) => here[i]);
 }
 
+/** The commit a closed pull request became, or null when it was closed without merging. */
+export async function mergedAs(name: string, number: number): Promise<string | null> {
+  const { stdout } = await run('gh', ['pr', 'view', String(number), '-R', name, '--json', 'state,mergeCommit'], { timeout: 30_000 });
+  const p = JSON.parse(stdout);
+  return p.state === 'MERGED' ? p.mergeCommit?.oid ?? null : null;
+}
+
 const api = (args: string[], body?: string) => new Promise<string>((resolve, reject) => {
   const child = spawn('gh', ['api', ...args, ...(body === undefined ? [] : ['--input', '-'])], { timeout: 30_000 });
   let out = '', err = '';

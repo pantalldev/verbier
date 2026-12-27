@@ -13,11 +13,11 @@ const PROOF: Record<Finding['proof'], string> = { shown: 'Confirmed by running i
 export const settled = (c: Change) => !!c.pull && !c.pull.closed && (['failed', 'live', 'undone'].includes(c.status) || (c.status === 'ready' && !!c.review && c.review.state !== 'running'));
 
 /** What the pull request is told. Leaves out reasons people typed, raw replies and test output, which may not be meant for everyone. */
-export function comment(c: Change, blockers: Blocker[]): string {
+export function comment(c: Change, blockers: Blocker[], merges = false): string {
   const r = c.report, found = c.review?.findings ?? [], stop = blockers.filter((b) => b.kind !== 'staging');
   const verdict = (key: string) => { const v = c.decisions[key]?.verdict; return v === 'expected' ? ' **Accepted.**' : v === 'wrong' ? ' **Needs fixing.**' : ''; };
   const bad = c.status === 'failed' || c.status === 'undone' || !!(r && !r.undo.safe) || stop.some((b) => b.kind === 'wrong') || found.some((f) => weighty(f) && f.proof === 'shown' && c.decisions[f.key]?.verdict !== 'expected');
-  const title = c.status === 'live' ? 'Released' : c.status === 'undone' ? 'Released, then taken back' : bad ? 'Needs fixing' : stop.length ? 'Needs a decision' : 'Ready for staging';
+  const title = c.status === 'live' ? 'Released' : c.status === 'undone' ? 'Released, then taken back' : bad ? 'Needs fixing' : stop.length ? 'Needs a decision' : merges ? 'Ready to merge' : 'Ready for staging';
   const one = (f: Finding) => [`- **${safe(f.title)}**${verdict(f.key)}`, `  ${safe(f.harm)} ${PROOF[f.proof]}`, `  ${code(`${f.file}:${f.line}`)} Suggested fix: ${safe(f.fix)}`];
   const serious = found.filter(weighty), minor = found.filter((f) => !weighty(f));
   return [

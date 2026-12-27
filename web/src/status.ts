@@ -3,18 +3,29 @@ import type { Item, State } from './live.ts';
 
 export type Group = 'action' | 'running' | 'closed';
 export const GROUPS: Record<Group, string> = { action: 'Needs you', running: 'In progress', closed: 'Done' };
-export type Next = 'review' | 'fix' | 'setting' | 'staging' | 'release' | null;
+export type Next = 'review' | 'fix' | 'setting' | 'staging' | 'release' | 'merge' | 'line' | null;
 export type Standing = { group: Group; label: string; reason: string; next: Next; bad?: boolean };
 
 export const undecided = (c: Item) => (c.report && !c.report.simpleOnly ? c.report.differences.filter((d) => !c.decisions[d.key]).length : 0);
 export const short = (sha: string) => sha.slice(0, 8);
 export const time = (at: number) => new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' });
+/** Leaves out the day only when it is today. */
+export const when = (at: number) => { const d = new Date(at); return d.toDateString() === new Date().toDateString() ? d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : d.toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }); };
 export const percent = (part: number, whole: number) => (whole ? `${((part / whole) * 100).toFixed(1)}%` : '0%');
 
 /** The list and the change page both use this, so they always agree. */
 export function standing(c: Item, state: State): Standing {
   const { prod, staging } = state.envs;
   const of = (group: Group, label: string, reason: string, next: Next = null, bad = false): Standing => ({ group, label, reason, next, bad });
+  if (state.releases && c.pull?.closed) {
+    if (!c.pull.merged) return of('closed', c.pull.merged === null ? 'Closed without merging' : 'Pull request closed', 'Nothing from it was released.');
+    const at = state.releases === 'reading' ? undefined : state.releases.reached[c.pull.merged];
+    if (state.releases === 'reading') return of('running', 'Merged', 'Reading from GitHub how far it has come.');
+    if (at === 'production') return of('closed', 'Released', 'It is in the version for production, so every customer gets it.', 'line');
+    if (at === 'staging') return of('action', 'On staging', 'Your team can try it there. Customers get it when you release it to production.', 'line');
+    if (at === 'dev') return of('action', 'On dev', 'It is merged. Send it to staging when you want your team to try it.', 'line');
+    return of('running', 'Merged, going to dev', 'GitHub is building it. It goes to dev by itself.', 'line');
+  }
   if (c.pull?.closed && !['live', 'rolling'].includes(c.status)) return of('closed', 'Pull request closed', 'It was closed or merged on GitHub. Merged work appears as a change of its own until it is released.');
   switch (c.status) {
     case 'queued': return of('running', 'Waiting to be checked', 'Another change is being checked first.');
@@ -39,6 +50,7 @@ export function standing(c: Item, state: State): Standing {
   if (has('setting')) return of('action', 'Missing a setting', 'It needs a value that only your team has, such as a partner’s key.', 'setting');
   if (has('decide')) { const n = undecided(c); return of('action', 'Needs your review', `${n === 1 ? 'One thing behaves' : `${n} things behave`} differently from today. Say whether ${n === 1 ? 'it is' : 'each one is'} what you want.`, 'review'); }
   if (has('review')) return c.review?.state === 'failed' ? of('action', 'Not reviewed', 'The code review didn’t finish. Run it again, or say why it can go without one.', 'review') : of('running', 'Being reviewed', 'It passed the other checks. Claude is reading the code for problems they can’t see.');
+  if (state.releases) return of('action', 'Ready to merge', 'It passed every check. Merging builds it and puts it on dev by itself. Staging and production wait for you.', 'merge');
   return c.report && staging.live.sha === c.report.sha
     ? of('action', 'Ready to release', 'It is on staging, where only your team can see it. Releasing starts with 5% of customers.', 'release')
     : of('action', 'Ready for staging', 'It passed every check. Put it on staging, where only your team can see it, before customers get it.', 'staging');

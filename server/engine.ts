@@ -31,6 +31,10 @@ export type Options = {
   follow?: boolean;
   /** Lists the open pull requests. When set, those are the changes, and branches are ignored. */
   pulls?: () => Promise<Pull[]>;
+  /** Looks up what a closed pull request became. */
+  mergedAs?: (pull: number) => Promise<string | null>;
+  /** GitHub does the releasing. Changes are compared with the main branch, and the ones that pass can be merged. */
+  released?: { settings: () => Record<EnvName, string[]> | null };
   /** Puts the result on the pull request. Off unless the project asks for it. */
   post?: (pull: number, text: string) => Promise<void>;
   config?: AppConfig; recording?: Recorded[]; settings?: Record<EnvName, Record<string, string>>;
@@ -107,6 +111,7 @@ export class Engine extends EventEmitter {
   settings(): Record<EnvName, Record<string, string>> { return JSON.parse(readFileSync(this.#settingsFile, 'utf8')); }
 
   blockers(c: Change): Blocker[] {
+    if (this.#opts.released) { const all = c.report?.settings ?? []; return blockers(c, this.#opts.released.settings() ?? { staging: all, prod: all }, c.report?.sha); }
     const { staging, prod } = this.settings();
     const set = (values: Record<string, string>) => Object.keys(values).filter((k) => values[k]);
     return blockers(c, { staging: set(staging), prod: set(prod) }, this.env('staging')?.live.sha);
@@ -116,7 +121,7 @@ export class Engine extends EventEmitter {
     const settings = this.settings();
     return {
       now: Date.now(),
-      changes: this.#store.all<Change>('change:').map((c) => ({ ...c, blockers: this.blockers(c) })),
+      changes: this.#store.all<Change>('change:').filter((c) => c.pull || !this.#opts.released).map((c) => ({ ...c, blockers: this.blockers(c) })),
       envs: Object.fromEntries((['staging', 'prod'] as const).map((n) => [n, {
         ...this.env(n), port: this.ports[n], running: !!this.routers[n].live && !this.routers[n].live!.exited,
         tally: this.routers[n].tally, seconds: this.routers[n].seconds, settings: Object.keys(settings[n]),
@@ -275,10 +280,16 @@ export class Engine extends EventEmitter {
     if (pulls) {
       const open = await pulls(), ids = new Set(open.map((p) => `pr-${p.number}`));
       for (const c of this.#store.all<Change>('change:')) {
-        if (!c.pull || c.status === 'rolling' || !!c.pull.closed !== ids.has(c.id)) continue;
-        this.#update(c.id, (x) => { const { closed, ...pull } = x.pull!; x.pull = closed ? pull : { ...pull, closed: true }; });
+        if (!c.pull || c.status === 'rolling') continue;
+        const open = ids.has(c.id), unknown = c.pull.merged === undefined && !!this.#opts.mergedAs;
+        if (open ? !c.pull.closed : c.pull.closed && !unknown) continue;
+        // Undefined means GitHub couldn't say, so it is asked again next time.
+        const merged = open ? undefined : await this.#opts.mergedAs?.(c.pull.number).catch(() => undefined);
+        if (!open && c.pull.closed && merged === undefined) continue;
+        this.#update(c.id, (x) => { const { closed: _, merged: __, ...pull } = x.pull!; x.pull = open ? pull : { ...pull, closed: true, ...(merged !== undefined && { merged }) }; });
       }
       const out: Pick<Change, 'id' | 'head' | 'author' | 'title' | 'says' | 'pull'>[] = open.map((p) => ({ id: `pr-${p.number}`, head: p.head, author: p.author, title: p.title, says: p.says, pull: { number: p.number, url: p.url, branch: p.branch } }));
+      if (this.#opts.released) { await this.#follow(await git(repo, ['rev-parse', `refs/remotes/origin/${main}`])); return out; }
       // Work merged on GitHub isn't released yet, so it is a change too. Work released from here first is already in.
       const head = await git(repo, ['rev-parse', `refs/remotes/origin/${main}`]).catch(() => null), live = this.env('prod').live.sha;
       const joined = head && await combine(repo, live, head, 'Verbier: merged');
@@ -290,10 +301,42 @@ export class Engine extends EventEmitter {
     return lines.split('\n').map((l) => l.split('\t')).filter(([id]) => id !== main).map(([id, head, author, title]) => ({ id, head, author, title, says: '' }));
   }
 
+  #broken = '';
+  /** Keeps the copy that changes are compared with on the newest main branch. */
+  async #follow(head: string) {
+    if (this.env('prod').live.sha === head || this.#broken === head) return;
+    await this.#deploys.run(async () => {
+      const router = this.routers.prod, state = this.env('prod'), b = await this.#build(head);
+      const title = await git(this.#opts.repo, ['show', '-s', '--format=%s', head]);
+      let app: Running;
+      try { app = await this.#run('prod', b); } catch (err) { this.#broken = head; return void this.#log('bad', `The newest main branch would not start here, so changes are still compared with “${state.live.title}”. ${(err as Error).message}`); }
+      const old = router.live;
+      router.live = app;
+      this.#saveEnv('prod', { live: { sha: head, digest: b.digest, changeId: null, title }, history: [state.live, ...state.history].slice(0, 20), rollout: null });
+      await git(this.#opts.repo, ['update-ref', LIVE_REF, head]);
+      if (old) { await router.drained(old); await old.stop(); }
+      this.#log('plain', `Changes are now compared with “${title}”.`);
+      this.#recheckOthers();
+    });
+  }
+
+  /** The exact version that was checked, for merging. */
+  mergeable(id: string): { number: number; head: string; title: string } {
+    const c = this.change(id);
+    if (c.pull?.closed) throw new Refused('Its pull request is closed.');
+    if (!c.pull || c.status !== 'ready' || !c.report) throw new Refused('It can’t be merged until its checks have finished.');
+    const stop = this.blockers(c)[0];
+    if (stop) throw new Refused(stop.text);
+    return { number: c.pull.number, head: c.head, title: c.title };
+  }
+
   /** Picks up new changes, and new versions of ones we know. */
   async scan() {
     for (const next of await this.#incoming()) {
       const { id, head, title } = next, known = this.#store.get<Change>(`change:${id}`);
+      if (known && this.#opts.released && !known.pull) continue;
+      // A pull request can be renamed or described again without new code.
+      if (known?.pull && next.pull && known.head === head && (known.title !== title || known.says !== next.says)) this.#update(id, (c) => { c.title = title; c.says = next.says; });
       if (known?.head === head || known?.status === 'rolling' || known?.status === 'fixing') continue;
       const says = next.pull || id === 'merged' && this.#opts.pulls ? next.says : await git(this.#opts.repo, ['show', '-s', '--format=%b', head]);
       this.#save({
@@ -310,7 +353,7 @@ export class Engine extends EventEmitter {
   async tell() {
     for (const c of this.#store.all<Change>('change:')) {
       if (!this.#opts.post || this.#closing || !settled(c)) continue;
-      const text = comment(c, this.blockers(c)), last = this.#store.get<{ text: string; tried: number; failed?: true }>(`told:${c.id}`);
+      const text = comment(c, this.blockers(c), !!this.#opts.released), last = this.#store.get<{ text: string; tried: number; failed?: true }>(`told:${c.id}`);
       if (last?.text === text && (!last.failed || Date.now() - last.tried < 5 * 60_000)) continue;
       try {
         await this.#opts.post(c.pull!.number, text);
@@ -364,7 +407,7 @@ export class Engine extends EventEmitter {
       step(0, 'running');
       const baseSha = await git(repo, ['rev-parse', LIVE_REF]);
       const sha = await combine(repo, baseSha, head, `Verbier: ${title}`);
-      if (!sha) return fail(0, 'Clashes with what is live', 'It clashes with a change that is already live.');
+      if (!sha) return this.#opts.released ? fail(0, 'Clashes with the main branch', 'It clashes with a change that was merged after it was started.') : fail(0, 'Clashes with what is live', 'It clashes with a change that is already live.');
       const [before, after] = [await this.#build(baseSha), await this.#build(sha)];
       step(0, 'passed', `Package ${after.digest.slice(0, 8)}`);
 
@@ -737,6 +780,7 @@ export class Engine extends EventEmitter {
   #allow(id: string, gate: EnvName): Change & { report: Report } {
     const c = this.change(id);
     if (c.status !== 'ready' || !c.report) throw new Refused('This change isn’t ready to move.');
+    if (this.#opts.released) throw new Refused('This project is released through GitHub. Merge it, then release it from there.');
     if (c.pull?.closed) throw new Refused('Its pull request is closed.');
     const stop = this.blockers(c).find((b) => b.gate === gate || b.gate === 'staging');
     if (stop) throw new Refused(stop.text);
@@ -819,11 +863,12 @@ export class Engine extends EventEmitter {
 
   /** What was tested was "this change on top of prod". When prod moves, that has to be tested again. */
   #recheckOthers() {
-    for (const c of this.#store.all<Change>('change:')) if (c.status === 'ready' || c.status === 'failed') this.recheck(c.id);
+    for (const c of this.#store.all<Change>('change:')) if ((c.status === 'ready' || c.status === 'failed') && !(this.#opts.released && c.pull?.closed)) this.recheck(c.id);
   }
 
   /** Ends a rollout, or puts the previous version back if nothing is rolling out. */
   undo(reason = 'Requested by a reviewer.') {
+    if (this.#opts.released) throw new Refused('This project is released through GitHub. Take it back under Releases.');
     return this.#deploys.run(async () => {
       const router = this.routers.prod;
       const state = this.env('prod');

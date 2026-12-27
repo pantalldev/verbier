@@ -128,15 +128,22 @@ export function ChangePage({ change: c, state, act, busy }: Props) {
   const passed = c.steps.filter((x) => x.state === 'passed').length;
   const open = undecided(c), total = r?.differences.length ?? 0, rejected = Object.values(c.decisions).filter((d) => d.verdict === 'wrong').length;
   const missing = c.blockers.filter((b) => b.kind === 'setting');
-  const canStage = c.status === 'ready' && !!r && !inStaging && !c.blockers.some((b) => b.gate === 'staging');
+  const canStage = !state.releases && c.status === 'ready' && !!r && !inStaging && !c.blockers.some((b) => b.gate === 'staging');
   const previous = released && prod.live.changeId === c.id && !prod.rollout ? prod.history[0] : undefined;
   const risky = (c.review?.findings ?? []).filter(weighty), waiting = open + risky.filter((f) => !c.decisions[f.key]).length, items = total + risky.length;
 
+  const merged = c.pull?.merged, at = merged && state.releases && state.releases !== 'reading' ? state.releases.reached[merged] : undefined, far = at ? ['dev', 'staging', 'production'].indexOf(at) : -1;
   const stages: [string, string, Tone][] = [
     ['Checked', c.steps.some((x) => x.state === 'failed') ? 'Something failed' : passed === 4 ? 'All checks finished' : c.steps.find((x) => x.state === 'running')?.name ?? 'Not yet', c.steps.some((x) => x.state === 'failed') ? 'bad' : passed === 4 ? 'good' : ''],
     ['Reviewed', !r ? 'Not yet' : rejected ? `${rejected} marked wrong` : c.review?.state === 'failed' && !c.decisions['review:skip'] ? 'Code review didn’t finish' : c.review?.state === 'running' || !c.review ? 'Claude is reading the code' : r.simpleOnly ? 'Not needed, only wording changed' : !items ? 'Nothing to decide' : waiting ? `${items - waiting} of ${items} decided` : 'You approved it', rejected ? 'bad' : r && !waiting && (c.review?.state === 'done' || c.decisions['review:skip']) ? 'good' : ''],
+    ...(state.releases ? [
+      ['Merged', merged ? (far >= 0 ? 'On dev' : 'Being built for dev') : 'Not yet', merged ? 'good' : ''],
+      ['On staging', far >= 1 ? 'Your team can try it' : 'Not yet', far >= 1 ? 'good' : ''],
+      ['Released', far >= 2 ? 'Every customer gets it' : 'Not yet', far >= 2 ? 'good' : ''],
+    ] as [string, string, Tone][] : [
     ['On staging', inStaging ? 'Your team can see it' : released || rolling ? 'Done' : 'Not yet', inStaging || released || rolling ? 'good' : ''],
     ['Released', released ? 'Every customer has it' : rolling ? `${prod.rollout?.percent ?? 0}% of customers` : c.status === 'undone' ? 'Taken back' : 'Not yet', released ? 'good' : c.status === 'undone' ? 'bad' : ''],
+    ] as [string, string, Tone][]),
   ];
 
   return (
@@ -146,12 +153,13 @@ export function ChangePage({ change: c, state, act, busy }: Props) {
       {c.says && c.says !== c.title && <p className="says">{c.says}</p>}
       {c.wrote && !['fixing', 'live'].includes(c.status) && <p className="says"><b>What Claude says it did:</b> {c.wrote}</p>}
 
-      <ol className="stages">{stages.map(([name, value, tone]) => <li key={name} className={tone}><b>{name}</b><span>{value}</span></li>)}</ol>
+      <ol className={`stages ${stages.length > 4 ? 'five' : ''}`}>{stages.map(([name, value, tone]) => <li key={name} className={tone}><b>{name}</b><span>{value}</span></li>)}</ol>
 
       <section className={`action ${s.bad ? 'stop' : ''}`} aria-live="polite">
         <div><h2 className={s.bad ? 'bad' : ''}>{s.label}</h2><p>{s.reason}</p></div>
         <Rollout change={c} state={state} />
-        {s.next === 'setting' && missing.flatMap((b) => b.settings!.map((k) => <Setting key={b.gate + k} env={b.gate} name={k} act={act} busy={busy} />))}
+        {s.next === 'setting' && state.releases && <p>Whoever looks after <b>{state.releases === 'reading' ? 'the deployment repository' : state.releases.deploy}</b> has to add {missing.flatMap((b) => b.settings!).filter((k, i, a) => a.indexOf(k) === i).join(' and ')} there first.</p>}
+        {s.next === 'setting' && !state.releases && missing.flatMap((b) => b.settings!.map((k) => <Setting key={b.gate + k} env={b.gate} name={k} act={act} busy={busy} />))}
         {writing ? (
           <form onSubmit={(e) => { e.preventDefault(); setWriting(false); void act(`${me}/fix`, { note }).then((ok) => ok && setNote('')); }}>
             {!state.demo && <><label htmlFor="note">Anything Claude should know? It already gets everything on this page.</label>
@@ -165,11 +173,13 @@ export function ChangePage({ change: c, state, act, busy }: Props) {
         ) : (
           <div className="row">
             {s.next === 'fix' && !c.pull && <button className="primary" disabled={busy} onClick={() => setWriting(true)}>Ask Claude to fix it</button>}
-            {!state.demo && (s.next === 'fix' || c.pull) && canFix && !c.pull?.closed && <Copy url={`${state.project}/${me}/brief`} main={s.next === 'fix' && !!c.pull} />}
+            {!state.demo && (s.next === 'fix' || c.pull && (total > 0 || c.review?.findings.length)) && canFix && !c.pull?.closed && <Copy url={`${state.project}/${me}/brief`} main={s.next === 'fix' && !!c.pull} />}
+            {s.next === 'merge' && <button className="primary" disabled={busy} onClick={() => act(`${me}/merge`)}>Merge it</button>}
+            {s.next === 'line' && <a className="button primary" href="#/environments">Open releases</a>}
             {s.next === 'release' && <button className="primary" disabled={busy} onClick={() => act(`${me}/ship`)}>Release to customers</button>}
             {canStage && <button className={s.next === 'staging' ? 'primary' : ''} disabled={busy} onClick={() => act(`${me}/staging`)}>Put on staging</button>}
-            {r && !released && !rolling && !state.trials[c.id] && <button disabled={busy} onClick={() => act(`${me}/try`)}>Try it</button>}
-            {c.status === 'ready' && r && (!r.aimed || c.aiming) && <button disabled={busy || c.aiming} onClick={() => act(`${me}/harder`)}>{c.aiming ? 'Claude is writing tests…' : 'Test it harder'}</button>}
+            {r && !released && !rolling && !c.pull?.closed && !state.trials[c.id] && <button disabled={busy} onClick={() => act(`${me}/try`)}>Try it</button>}
+            {c.status === 'ready' && r && !c.pull?.closed && (!r.aimed || c.aiming) && <button disabled={busy || c.aiming} onClick={() => act(`${me}/harder`)}>{c.aiming ? 'Claude is writing tests…' : 'Test it harder'}</button>}
             {!state.demo && inStaging && !released && <a href={`http://localhost:${staging.port}/`} target="_blank" rel="noreferrer">Open staging</a>}
             {!state.demo && released && <a href={`http://localhost:${prod.port}/`} target="_blank" rel="noreferrer">Open the live site</a>}
             {rolling && <button className="danger" disabled={busy} onClick={() => act('undo')}>Stop and take it back</button>}
