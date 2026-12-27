@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { git } from '../server/git.ts';
 import type { Pull } from '../server/pulls.ts';
 import { slug, wanted } from '../server/pulls.ts';
-import { read, sprung } from '../server/review.ts';
+import { read, review, sprung } from '../server/review.ts';
 import { applyChange } from '../server/seed.ts';
 import { sample, setup, until } from './help.ts';
 
@@ -14,7 +14,7 @@ const says = (...findings: object[]) => JSON.stringify({ looked: { security: 'Ch
 
 test('a hole the comparison can’t see is found, proved and stops the release', async (t) => {
   let brief = '', asked = 0;
-  const { engine } = await setup(t, sample('product-photos'), 20, undefined, undefined, undefined, { reviewer: async (_f, b) => { asked++; brief = b; return says(finding(), finding({ title: 'Made up', code: 'nothing like this is there' }), finding({ title: 'Wrong guess', code: "  if (route === 'GET /products') return", trap: { requests: [{ method: 'GET', path: '/products' }], status: 500 } }), finding({ title: 'Old news', code: "  return [404, { error: 'not found' }];", trap: { requests: [{ method: 'GET', path: '/nowhere' }], status: 404 } })); } });
+  const { engine } = await setup(t, sample('product-photos'), 20, undefined, undefined, undefined, { reviewer: async (_f, b) => { asked++; if (/Cover all six areas/.test(b)) brief = b; return says(finding(), finding({ title: 'Made up', code: 'nothing like this is there' }), finding({ title: 'Wrong guess', code: "  if (route === 'GET /products') return", trap: { requests: [{ method: 'GET', path: '/products' }], status: 500 } }), finding({ title: 'Old news', code: "  return [404, { error: 'not found' }];", trap: { requests: [{ method: 'GET', path: '/nowhere' }], status: 404 } })); } });
   const c = engine.change('product-photos'), id = c.id;
   assert.deepEqual(c.report!.differences, [], 'every ordinary reply is the same');
   assert.match(brief, /The change:[\s\S]*photos/);
@@ -30,7 +30,7 @@ test('a hole the comparison can’t see is found, proved and stops the release',
   assert.doesNotMatch(engine.brief(id), /Old news|Wrong guess/);
   engine.recheck(id);
   await engine.settled();
-  assert.deepEqual([asked, Object.keys(engine.change(id).decisions).length], [1, 2], 'the same change isn’t read twice, and decisions stand');
+  assert.deepEqual([asked, Object.keys(engine.change(id).decisions).length], [3, 2], 'the same change isn’t read twice, and decisions stand');
 });
 
 test('a review that fails says so, and going without one takes a reason', async (t) => {
@@ -123,4 +123,21 @@ test('when GitHub does the releasing, only what was checked can be merged, and t
   assert.equal(engine.env('prod').live.sha, head, 'new changes are now compared with it');
   assert.equal(engine.snapshot().changes.length, 1);
   assert.throws(() => engine.mergeable('pr-7'), /closed/);
+});
+
+test('two readings are joined, and a third drops what doesn’t hold unless the app can be asked', async () => {
+  const here = fileURLToPath(new URL('../sample/shop', import.meta.url)), code = "if (route === 'GET /') return [200, home(all())];";
+  const one = (area: string, title: string, trap?: object) => finding({ area, title, code, trap });
+  let last = '', broken = false;
+  const ask = async (_: string, brief: string) => {
+    if (/Cover all six areas/.test(brief)) return says(one('security', 'A'), one('data', 'B'), one('privacy', 'Can be tried', { requests: [{ method: 'GET', path: '/' }], status: 500 }));
+    if (/worked before/.test(brief)) return says(one('security', 'A again'), one('reliability', 'C'), one('speed', 'D'));
+    last = brief;
+    return broken ? 'I could not say' : JSON.stringify({ checked: [{ n: 1, holds: true, serious: false }, { n: 2, holds: false }, { n: 3, holds: false }, { n: 4, holds: true, serious: true, same: 1 }, { n: 5, holds: true, same: 2 }] });
+  };
+  const { findings } = await review(here, 'the diff', 'x', ask);
+  assert.deepEqual(findings.map((f) => [f.title, f.serious]), [['A', false], ['Can be tried', true], ['D', true]]);
+  assert.match(last, /5\. D/);
+  broken = true;
+  assert.equal((await review(here, 'the diff', 'x', ask)).findings.length, 5, 'no clear answer changes nothing');
 });

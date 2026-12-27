@@ -1,14 +1,14 @@
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 
-type Job = { folder: string; brief: string; rules: string; tools: string[]; minutes: number; model?: string; stop?: AbortSignal; progress?: (line: string) => void };
+type Job = { folder: string; brief: string; rules: string; tools: string[]; minutes: number; model?: string; effort?: 'high'; stop?: AbortSignal; progress?: (line: string) => void };
 
 /** Runs Claude Code in one folder with only the tools named: no shell, no web, no plugins. Returns the last thing it says. */
-export const runClaude = ({ folder, brief, rules, tools, minutes, model, stop, progress }: Job): Promise<string> => new Promise((resolve, reject) => {
+export const runClaude = ({ folder, brief, rules, tools, minutes, model, effort, stop, progress }: Job): Promise<string> => new Promise((resolve, reject) => {
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(CLAUDECODE|CLAUDE_CODE_)/.test(k)));
   const child = spawn('claude', [
     '-p', '--tools', tools.join(), ...(tools.includes('Edit') ? ['--permission-mode', 'acceptEdits'] : []), '--setting-sources', '', '--strict-mcp-config',
-    '--no-session-persistence', '--output-format', 'stream-json', '--verbose', '--append-system-prompt', rules, ...(model ? ['--model', model] : []),
+    '--no-session-persistence', '--output-format', 'stream-json', '--verbose', '--append-system-prompt', rules, ...(model ? ['--model', model] : []), ...(effort ? ['--effort', effort] : []),
   ], { cwd: folder, env: env as NodeJS.ProcessEnv, stdio: ['pipe', 'pipe', 'pipe'], signal: stop, timeout: minutes * 60_000 });
   let errors = '', outcome: { is_error?: boolean; result?: string } | undefined;
   child.stderr.on('data', (d) => (errors = (errors + d).slice(-1000)));

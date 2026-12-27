@@ -20,6 +20,8 @@ import { Store } from './store.ts';
 import { aim, aimer, type Reader, type Suggested } from './suggest.ts';
 import type { Answer, Blocker, Change, Decision, EnvName, EnvState, Event, Lesson, Release, Report, Risk, Step, Trial } from './types.ts';
 
+/** Raise this whenever the code review asks for something else, so that changes are read again. */
+const READING = 'reading 2';
 /** Raise this whenever the shape of a report changes. */
 const FORMAT = 15;
 
@@ -545,7 +547,7 @@ export class Engine extends EventEmitter {
     const job = this.#reviews.run(async () => {
       if (!still()) return;
       const [live, next] = [await this.#build(r.baseSha), await this.#build(r.sha)];
-      const diff = await git(this.#opts.repo, ['diff', '--no-color', '--no-ext-diff', r.baseSha, r.sha]), of = createHash('sha256').update(diff).digest('hex');
+      const diff = await git(this.#opts.repo, ['diff', '--no-color', '--no-ext-diff', r.baseSha, r.sha]), of = createHash('sha256').update(READING).update(diff).digest('hex');
       if (r.simpleOnly) return put({ state: 'done', findings: [], looked: {}, of, skipped: true });
       // What Claude read stays true for the same change, whatever happens to it meanwhile.
       const had = this.#store.get<Pick<Review, 'of' | 'findings' | 'looked'>>(`read:${id}`), same = had?.of === of ? had : null;
