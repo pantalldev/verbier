@@ -140,3 +140,7 @@ section > .row, section > form { margin-top: 8px; } section > form + p { margin-
 .repos { margin: 10px 0 0; padding: 0; list-style: none; border-top: 1px solid var(--line); }
 .repos li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 24px; padding: 12px 0; border-bottom: 1px solid var(--line); } .repos li > div:first-child { flex: 1 1 320px; min-width: 0; }
 .repos .ask { flex-basis: 100%; padding: 12px; background: var(--ground); border-radius: 3px; } .repos .ask p { margin-bottom: 8px; }
+
+.nothing { margin-top: 28px; max-width: 68ch; }
+.nothing h2 { margin-bottom: 6px; }
+.nothing p { margin: 0 0 10px; }

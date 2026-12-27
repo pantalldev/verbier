@@ -13,7 +13,7 @@ Claude Code and Codex can write a change in minutes. Knowing whether it is safe 
 3. **See what's different.** Each difference is a sentence, such as *Tax becomes $0.00, only seen when subtotal is $1,238.00 or more*, with an example of today and after. You say whether each one is right.
 4. **Try it.** Use today’s version and the new one side by side, on throwaway data. Ask Claude questions about it, or have it **test harder** with requests aimed at the change's edges.
 5. **Send it back if it's wrong.** **Copy what to fix** gives you a message with all the evidence to paste into Claude Code. Push, and it is checked again.
-6. **Release.** It goes to 5% of customers, then 50%, then everyone, and comes back by itself if it starts failing. You can undo it afterwards with one button.
+6. **Release.** One button moves it to staging, and another to production. On the machine it goes to 5% of customers, then 50%, then everyone, and comes back by itself if it starts failing. For a project that is deployed from GitHub, the same buttons merge the pull request and release it there, once GitHub's own checks pass.
 
 ## Run it
 
@@ -27,17 +27,18 @@ npm run build
 npm start        # http://localhost:4100
 npm test
 npm run reset    # start the demo again (stop Verbier first)
-npm run add -- https://github.com/me/my-app   # follow its pull requests (needs the gh command, signed in)
 ```
 
-To have results posted on the pull requests too, add `"comments": true` to the project in `.data/projects.json` and restart. Each one gets a single comment, updated on every push, from your GitHub account. It leaves out reasons people typed, raw replies and test output.
+**Add your own app** with *Add a project* at the top right. It lists your GitHub repositories (this needs the `gh` command, signed in). Verbier copies the one you pick, and Claude works out how it is built and started and writes requests that use it. It is only added once it runs in the sandbox and gives itself the same answers twice. That takes a few minutes and doesn't change your repository. If it can't be run here, Verbier says why. Sites that are built first, such as Astro, work too.
+
+If you tick *Post the result on each pull request* when you add it, each one gets a single comment, updated on every push, from your GitHub account. It leaves out reasons people typed, raw replies and test output.
 
 ## What Verbier does with a change
 
 1. **Dev.** The pull request is combined with what is live, packaged once, and has to pass its own tests.
 2. **Compare.** The live version and the new one answer the same 200 recorded requests. Differences are grouped, and where one simple rule explains a group, Verbier says so: *tax becomes $0.00, only seen when the subtotal is $1,238.00 or more.* It describes the requests it replayed, so the real cutoff may be lower.
 3. **Undo check.** The old version is run against data the new one has already changed. If it breaks, the change can't be undone, and it isn't allowed into prod.
-4. **Code review.** Claude reads the change and says beforehand what the app would reply if each problem is real. Verbier sends those requests to fresh copies of the new version and the live one. If the new one replies that way and the live one doesn't, the problem is confirmed. If both do, it isn't this change's fault and doesn't stop it. A serious problem, confirmed or not, blocks the release until it is fixed or someone writes down why it's fine.
+4. **Code review.** Claude reads the change twice, once for each kind of risk and once following ordinary situations through the code, and then tries to prove its own findings wrong. For what is left, it says beforehand what the app would reply if each problem is real. Verbier sends those requests to fresh copies of the new version and the live one. If the new one replies that way and the live one doesn't, the problem is confirmed. If both do, it isn't this change's fault and doesn't stop it. A serious problem, confirmed or not, blocks the release until it is fixed or someone writes down why it's fine.
 5. **Staging.** The exact package that was tested runs with staging settings.
 6. **Prod.** It goes to 5% of visitors, then 50%, then everyone. If it fails more often than the live version, it is undone automatically.
 
@@ -117,12 +118,12 @@ So a comparison is only as good as the requests it replays. A clean result means
 - It only sees differences that a request triggers, whether recorded or written by Claude. A crash can also hide other differences until it is fixed.
 - It watches for failed requests during a rollout. A wrong answer that returns successfully won't trigger an undo.
 - Settings are stored in a local file only you can read, not in a secrets manager.
-- The code review can miss things and can be wrong. It hasn't been measured on real bugs yet: the results above are for the comparison only.
+- The code review can miss things and can be wrong. On nine real bugs, reading alone [found 4](https://github.com/pantalldev/verbier-real-bugs/tree/main/review). It has been changed since, and a second set is being measured.
 - Pull requests from forks are ignored, because anyone can open one on a public repository and its code would run on your machine.
-- Releasing here doesn't merge the pull request. Work merged on GitHub first shows up as a change of its own until it is released.
+- Merging and releasing through GitHub needs a deployment repository laid out like [verbier-deploy](https://github.com/pantalldev/verbier-deploy), and is set by hand in `.data/projects.json`. Without one, releasing happens on this machine and doesn't merge the pull request.
 - The page has no login and only answers on this machine.
-- It supports Node apps, and needs a short `verbier.json` and a recording for each one.
+- It supports Node apps that run by themselves. Apps that need a database server, another service or Cloudflare's runtime are refused with the reason. Untested lines aren't measured for apps that are built first.
 
 ## Layout
 
-`server/engine.ts` runs the pipeline, `gates.ts` holds the release rules, `pulls.ts` follows pull requests, `review.ts` runs the code review and its proofs, `compare.ts` finds and explains differences, `router.ts` splits traffic, `coverage.ts` finds untested lines, `images.ts` compares container images, `record.ts` saves results for the public page, `sample/` is the shop used by the local demo and tests (like `corner-shop`, with a storefront), `demo.ts` records the public demo, and `web/` is the interface.
+`server/engine.ts` runs the pipeline, `gates.ts` holds the release rules, `connect.ts` adds a project, `pulls.ts` follows pull requests, `releases.ts` merges and releases through GitHub, `review.ts` runs the code review and its proofs, `compare.ts` finds and explains differences, `router.ts` splits traffic, `coverage.ts` finds untested lines, `images.ts` compares container images, `record.ts` saves results for the public page, `sample/` is the shop used by the local demo and tests (like `corner-shop`, with a storefront), `demo.ts` records the public demo, and `web/` is the interface.

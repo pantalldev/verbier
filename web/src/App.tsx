@@ -15,12 +15,25 @@ function Source({ state }: { state: State }) {
   return <p className="soft">Build with Claude Code, Codex or anything else. Finished work is reviewed and tested here, and again each time it is updated. {state.demo || state.project === 'corner-shop' ? 'In this sample shop, these stand in for pull requests.' : 'In this project, every branch counts as a change.'}</p>;
 }
 
+/** What to do when there is nothing to look at yet. */
+function Nothing({ state }: { state: State }) {
+  const github = state.projects.find((p) => p.id === state.project)?.github;
+  return (
+    <section className="nothing">
+      <h2>Nothing to review</h2>
+      <p>{github ? 'No pull requests are open. Build a change on your computer and open one. It shows up here by itself within a minute, and the checks start straight away.' : 'Build a change on its own branch. It shows up here by itself, and the checks start straight away.'}</p>
+      <p>If you use Claude Code, you can say: <q>{github ? 'Make this change on a new branch and open a pull request.' : 'Make this change on a new branch and commit it.'}</q></p>
+    </section>
+  );
+}
+
 function List({ state }: { state: State }) {
   const rows = state.changes.map((c) => ({ c, s: standing(c, state) })).sort((a, b) => a.c.title.localeCompare(b.c.title));
   return (
     <main>
       <h1>Changes</h1>
       <Source state={state} />
+      {rows.length === 0 && <Nothing state={state} />}
       {rows.length > 0 && (
         <div className="scroll">
           <table className="list">
@@ -89,7 +102,7 @@ export function App() {
         <nav aria-label="Pages">
           <a href="#" aria-current={!environments && !pipeline && !adding ? 'page' : undefined}>Changes</a>
           <a href="#/environments" aria-current={environments ? 'page' : undefined}>{state.releases ? 'Releases' : 'Environments'}</a>
-          <a href="#/github" aria-current={pipeline ? 'page' : undefined}>GitHub pipeline</a>
+          {(state.demo || /^corner-shop/.test(state.project)) && <a href="#/github" aria-current={pipeline ? 'page' : undefined}>GitHub pipeline</a>}
         </nav>
         {!state.demo && <a className="add" href="#/add" aria-current={adding ? 'page' : undefined}>Add a project</a>}
         {state.demo && <><a className="source" href="https://github.com/pantalldev/verbier#tested-on-real-bugs">Tested on real bugs</a><a className="source" href="https://github.com/pantalldev/verbier">Source on GitHub</a></>}
