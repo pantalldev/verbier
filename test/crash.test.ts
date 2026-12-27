@@ -16,7 +16,7 @@ test('killed mid-check and mid-rollout, it recovers with prod on the known-good 
   let state: any;
   const boot = (traffic: string) => {
     child = spawn(process.execPath, ['--experimental-strip-types', '--experimental-sqlite', '--no-warnings', main], {
-      env: { PATH: process.env.PATH, VERBIER_DATA: data, VERBIER_PORT: String(port), VERBIER_TRAFFIC: traffic }, stdio: 'ignore',
+      env: { PATH: '/usr/bin:/bin', /* without Claude: this is about crashes */ VERBIER_DATA: data, VERBIER_PORT: String(port), VERBIER_TRAFFIC: traffic }, stdio: 'ignore',
     });
   };
   const read = async () => {
@@ -47,7 +47,7 @@ test('killed mid-check and mid-rollout, it recovers with prod on the known-good 
   await kill();
 
   boot('off');
-  await until('all checks finished after restart', () => state?.changes.length === 6 && state.changes.every((c: any) => c.status === 'ready'), 40_000);
+  await until('all checks finished after restart', () => state?.changes.length === 7 && state.changes.every((c: any) => c.status === 'ready'), 40_000);
   const good = state.envs.prod.live.sha;
   assert.equal((await post('change/home-page-wording/staging')).status, 200);
   assert.equal((await post('change/home-page-wording/ship')).status, 200);

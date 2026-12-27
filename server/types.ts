@@ -1,4 +1,5 @@
 import type { Difference } from './compare.ts';
+import type { Review } from './review.ts';
 import type { Recorded } from './seed.ts';
 import type { Untested } from './coverage.ts';
 
@@ -27,6 +28,10 @@ export type Change = {
   risk: Risk | null; report: Report | null; decisions: Record<string, Decision>; note: string | null; problem: string | null; detail?: string | null; progress: string | null; attempts: number; updated: number;
   /** What Claude says it did, when it wrote this version. */
   wrote?: string | null;
+  /** The pull request it came from. */
+  pull?: { number: number; url: string; branch: string; closed?: true };
+  /** What reading the code turned up. */
+  review?: Review;
   /** Claude is writing extra requests for it. */
   aiming?: boolean;
 };
@@ -35,7 +40,7 @@ export type Answer = { question: string; answer: string | null; failed?: boolean
 export type Trial = { before: number; after: number; until: number };
 
 /** Something standing between a change and an environment. */
-export type Blocker = { gate: EnvName; kind: 'failed' | 'decide' | 'wrong' | 'setting' | 'undo' | 'staging' | 'undone' | 'sent_back'; text: string; settings?: string[] };
+export type Blocker = { gate: EnvName; kind: 'failed' | 'decide' | 'wrong' | 'setting' | 'undo' | 'staging' | 'undone' | 'sent_back' | 'review' | 'finding'; text: string; settings?: string[] };
 
 export type Release = { sha: string; digest: string; changeId: string | null; title: string };
 export type EnvState = { live: Release; history: Release[]; rollout: null | (Release & { percent: number }) };

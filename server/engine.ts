@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -7,8 +8,10 @@ import { affected, compare, replay, volatile, type Difference } from './compare.
 import { untestedLines } from './coverage.ts';
 import { runClaude } from './claude.ts';
 import { claude, fixBranch, type Fixer } from './fix.ts';
-import { blockers } from './gates.ts';
+import { blockers, weighty } from './gates.ts';
 import { combine, git } from './git.ts';
+import type { Pull } from './pulls.ts';
+import { judge, review, reviewer, type Review } from './review.ts';
 import { Router } from './router.ts';
 import { runTests, start, stopLeftover, type Running } from './runner.ts';
 import type { Recorded } from './seed.ts';
@@ -17,7 +20,7 @@ import { aim, aimer, type Reader, type Suggested } from './suggest.ts';
 import type { Answer, Blocker, Change, Decision, EnvName, EnvState, Event, Lesson, Release, Report, Risk, Step, Trial } from './types.ts';
 
 /** Raise this whenever the shape of a report changes. */
-const FORMAT = 14;
+const FORMAT = 15;
 
 export type Options = {
   data: string; repo: string;
@@ -25,8 +28,10 @@ export type Options = {
   main?: string;
   /** Keep picking up new branches from where the project was copied. */
   follow?: boolean;
+  /** Lists the open pull requests. When set, those are the changes, and branches are ignored. */
+  pulls?: () => Promise<Pull[]>;
   config?: AppConfig; recording?: Recorded[]; settings?: Record<EnvName, Record<string, string>>;
-  ports?: { staging: number; prod: number }; tickMs?: number; minRequests?: number; fixer?: Fixer; asker?: Asker; aimer?: Reader; trialMs?: number;
+  ports?: { staging: number; prod: number }; tickMs?: number; minRequests?: number; fixer?: Fixer; asker?: Asker; aimer?: Reader; reviewer?: Reader; trialMs?: number;
 };
 
 /** Answers a question about a change by reading its code. */
@@ -41,6 +46,7 @@ const ROLLOUT = [5, 50, 100];
 const LIVE_REF = 'refs/verbier/live';
 export class Refused extends Error {}
 
+const weighed = (f: Review['findings'][number]) => JSON.stringify([f.code, f.serious, f.proof]);
 const seen = (d: Difference) => JSON.stringify([d.when, d.fields, d.serious]);
 
 /** The outline of some data: which fields it has, not what is in them. */
@@ -64,6 +70,7 @@ export class Engine extends EventEmitter {
   #store: Store;
   #opts: Options;
   #checks = new Line();
+  #reviews = new Line();
   #deploys = new Line();
   #queued = new Set<string>();
   #timers: NodeJS.Timeout[] = [];
@@ -223,12 +230,14 @@ export class Engine extends EventEmitter {
     const RISKS: Record<string, Risk> = { green: 'low', blue: 'medium', red: 'high', black: 'irreversible' };
     for (const c of this.#store.all<Change & { grade?: string }>('change:')) if (c.grade) this.#update(c.id, (x) => { x.risk ??= RISKS[c.grade!] ?? null; });
     this.#store.put('format', FORMAT);
-    await this.scan();
-    for (const c of this.#store.all<Change>('change:')) if (c.status === 'checking' || c.status === 'queued') this.recheck(c.id);
+    for (const c of this.#store.all<Change>('change:')) if (c.status === 'checking' || c.status === 'queued') this.recheck(c.id); else if (c.status === 'ready' && (!c.review || c.review.state === 'running')) this.#review(c.id);
+    // Being offline is no reason not to start. The next look will find what is new.
+    await this.scan().catch((err: Error) => { if (!this.#opts.pulls) throw err; this.#log('bad', 'GitHub could not be reached, so new pull requests aren’t here yet.'); console.error(err.message); });
     const every = (ms: number, job: () => Promise<unknown>) => this.#timers.push(setInterval(() => void job().catch((e) => console.error(e)), ms));
-    every(2000, () => this.scan());
+    let looking = false;
+    every(this.#opts.pulls ? 30_000 : 2000, async () => { if (looking) return; looking = true; try { await this.scan(); } finally { looking = false; } });
     // Without force: a branch Claude has fixed here is never overwritten.
-    if (this.#opts.follow) every(20_000, () => git(repo, ['fetch', '-q', 'origin', 'refs/heads/*:refs/heads/*']).catch(() => {}));
+    if (this.#opts.follow && !this.#opts.pulls) every(20_000, () => git(repo, ['fetch', '-q', 'origin', 'refs/heads/*:refs/heads/*']).catch(() => {}));
     every(this.#opts.tickMs ?? 500, () => this.tick());
   }
 
@@ -256,21 +265,39 @@ export class Engine extends EventEmitter {
     } while (this.#queued.size || this.#fixes.size);
   }
 
-  /** Looks for new branches, and for new versions of ones we know. */
+  /** What is waiting to be released: open pull requests, or branches for a project that isn't on GitHub. */
+  async #incoming(): Promise<Pick<Change, 'id' | 'head' | 'author' | 'title' | 'says' | 'pull'>[]> {
+    const { repo, pulls, main = 'main' } = this.#opts;
+    if (pulls) {
+      const open = await pulls(), ids = new Set(open.map((p) => `pr-${p.number}`));
+      for (const c of this.#store.all<Change>('change:')) {
+        if (!c.pull || c.status === 'rolling' || !!c.pull.closed !== ids.has(c.id)) continue;
+        this.#update(c.id, (x) => { const { closed, ...pull } = x.pull!; x.pull = closed ? pull : { ...pull, closed: true }; });
+      }
+      const out: Pick<Change, 'id' | 'head' | 'author' | 'title' | 'says' | 'pull'>[] = open.map((p) => ({ id: `pr-${p.number}`, head: p.head, author: p.author, title: p.title, says: p.says, pull: { number: p.number, url: p.url, branch: p.branch } }));
+      // Work merged on GitHub isn't released yet, so it is a change too. Work released from here first is already in.
+      const head = await git(repo, ['rev-parse', `refs/remotes/origin/${main}`]).catch(() => null), live = this.env('prod').live.sha;
+      const joined = head && await combine(repo, live, head, 'Verbier: merged');
+      const tree = (sha: string) => git(repo, ['rev-parse', `${sha}^{tree}`]);
+      if (head && (!joined || await tree(joined) !== await tree(live))) out.push({ id: 'merged', head, author: 'GitHub', title: 'Merged and not released yet', says: `Everything merged into ${main} since the last release.` });
+      return out;
+    }
+    const lines = await git(repo, ['for-each-ref', 'refs/heads', '--format=%(refname:short)%09%(objectname)%09%(authorname)%09%(subject)']);
+    return lines.split('\n').map((l) => l.split('\t')).filter(([id]) => id !== main).map(([id, head, author, title]) => ({ id, head, author, title, says: '' }));
+  }
+
+  /** Picks up new changes, and new versions of ones we know. */
   async scan() {
-    const out = await git(this.#opts.repo, ['for-each-ref', 'refs/heads', '--format=%(refname:short)%09%(objectname)%09%(authorname)%09%(subject)']);
-    for (const line of out.split('\n')) {
-      const [id, head, author, title] = line.split('\t');
-      if (id === (this.#opts.main ?? 'main')) continue;
-      const known = this.#store.get<Change>(`change:${id}`);
+    for (const next of await this.#incoming()) {
+      const { id, head, title } = next, known = this.#store.get<Change>(`change:${id}`);
       if (known?.head === head || known?.status === 'rolling' || known?.status === 'fixing') continue;
-      const says = await git(this.#opts.repo, ['show', '-s', '--format=%b', head]);
+      const says = next.pull || id === 'merged' && this.#opts.pulls ? next.says : await git(this.#opts.repo, ['show', '-s', '--format=%b', head]);
       this.#save({
-        id, head, author, title, says, status: 'queued', steps: [], risk: null, report: null,
+        ...next, says, status: 'queued', steps: [], risk: null, report: null,
         decisions: known?.decisions ?? {}, note: null, problem: null, progress: null, attempts: known?.attempts ?? 0, updated: Date.now(),
         wrote: known?.wrote ?? null,
       });
-      this.#log('plain', known ? `New version of “${title}” submitted.` : `“${title}” submitted.`, id);
+      this.#log('plain', known ? `New version of “${title}” submitted.` : next.pull ? `Pull request #${next.pull.number} opened: “${title}”.` : `“${title}” submitted.`, id);
       this.recheck(id);
     }
   }
@@ -380,11 +407,11 @@ export class Engine extends EventEmitter {
       const risk: Risk = !undo.safe ? 'irreversible' : careful.length || testsEdited.length || differences.some((d) => d.serious) ? 'high' : simpleOnly ? 'low' : 'medium';
       const done = this.#update(id, (c) => {
         // An approval covers what the person saw. If the same thing now has different values, they decide again.
-        c.decisions = Object.fromEntries(Object.entries(c.decisions).filter(([key, was]) => differences.some((d) => d.key === key && seen(d) === was.saw)));
+        c.decisions = Object.fromEntries(Object.entries(c.decisions).filter(([key, was]) => key.startsWith('review:') || differences.some((d) => d.key === key && seen(d) === was.saw)));
         Object.assign(c, { report, risk, status: 'ready' });
-        c.decisions = Object.fromEntries(Object.entries(c.decisions).filter(([k]) => differences.some((d) => d.key === k)));
       });
-      const needs = this.blockers(done).filter((b) => b.kind !== 'staging').length;
+      this.#review(id);
+      const needs = this.blockers(done).filter((b) => b.kind !== 'staging' && b.kind !== 'review').length;
       this.#log(needs ? 'bad' : 'good', needs ? `“${title}” needs review.` : `“${title}” passed all checks.`, id);
       if ((await git(repo, ['rev-parse', LIVE_REF])) !== baseSha) this.recheck(id); // prod moved while we worked
     } finally {
@@ -412,12 +439,83 @@ export class Engine extends EventEmitter {
 
   decide(id: string, key: string, verdict: Decision['verdict'] | null, why = '') {
     const c = this.change(id);
+    if (key === 'review:skip' || c.review?.findings.some((f) => f.key === key)) return this.#decideFinding(c, key, verdict, why.trim());
     const d = c.report?.differences.find((d) => d.key === key);
     if (c.status !== 'ready' || !d) throw new Refused('That difference is no longer open.');
     // A routine difference takes one click. A serious one takes a reason, which goes on the record.
     if (verdict === 'expected' && d.serious && why.trim().length < 8) throw new Refused('Say why this is right. It will be kept with the release.');
     this.#update(id, (c) => { if (verdict) c.decisions[key] = { verdict, saw: seen(d), ...(why.trim() && { why: why.trim().slice(0, 500) }) }; else delete c.decisions[key]; });
     if (verdict === 'expected' && d.serious) this.#log('plain', `Critical difference “${d.title}” approved in “${c.title}”: ${why.trim()}`, id);
+  }
+
+  #decideFinding(c: Change, key: string, verdict: Decision['verdict'] | null, why: string) {
+    const f = c.review!.findings.find((f) => f.key === key), risky = !f || weighty(f);
+    if (c.status !== 'ready' || (!f && (c.review?.state !== 'failed' || verdict === 'wrong'))) throw new Refused('That is no longer open.');
+    if (verdict === 'expected' && risky && why.length < 8) throw new Refused('Say why it’s fine to release. It will be kept with the release.');
+    this.#update(c.id, (x) => { if (verdict) x.decisions[key] = { verdict, saw: f ? weighed(f) : '', ...(why && { why: why.slice(0, 500) }) }; else delete x.decisions[key]; });
+    if (verdict === 'expected' && risky) this.#log('plain', f ? `Accepted from the code review of “${c.title}”: ${f.title}. Reason: ${why}` : `“${c.title}” may be released without a code review. Reason: ${why}`, c.id);
+  }
+
+  /** Has Claude read the change, then lets the running app decide which of its findings are real. */
+  #review(id: string) {
+    const c = this.change(id), r = c.report;
+    if (!r || this.#fixes.has(`review ${id}`)) return;
+    const still = () => { const now = this.#store.get<Change>(`change:${id}`); return !this.#closing && now?.report?.sha === r.sha && now.status === 'ready'; };
+    const put = (next: Review) => { if (still()) this.#update(id, (x) => { x.review = next; if (next.state === 'done') x.decisions = Object.fromEntries(Object.entries(x.decisions).filter(([k, d]) => !k.startsWith('review:') || next.findings.some((f) => f.key === k && weighed(f) === d.saw))); }); };
+    const job = this.#reviews.run(async () => {
+      if (!still()) return;
+      const [live, next] = [await this.#build(r.baseSha), await this.#build(r.sha)];
+      const diff = await git(this.#opts.repo, ['diff', '--no-color', '--no-ext-diff', r.baseSha, r.sha]), of = createHash('sha256').update(diff).digest('hex');
+      if (r.simpleOnly) return put({ state: 'done', findings: [], looked: {}, of, skipped: true });
+      // What Claude read stays true for the same change, whatever happens to it meanwhile.
+      const had = this.#store.get<Pick<Review, 'of' | 'findings' | 'looked'>>(`read:${id}`), same = had?.of === of ? had : null;
+      put({ state: 'running', findings: same?.findings ?? [], looked: same?.looked ?? {}, of });
+      const { findings, looked } = same ?? await review(next.dir, diff, `${c.title}\n${c.says}`, this.#opts.reviewer ?? reviewer(this.#stop.signal));
+      if (!same) this.#store.put(`read:${id}`, { of, findings, looked });
+      const judged = [];
+      for (const f of findings) judged.push(f.trap && !this.#closing ? await this.#spring(f, live, next) : f);
+      const rank = (f: Review['findings'][number]) => (weighty(f) ? (f.proof === 'shown' ? 0 : 1) : f.proof === 'already' ? 3 : 2);
+      put({ state: 'done', findings: judged.sort((a, b) => rank(a) - rank(b)), looked, of });
+      const n = judged.filter(weighty).length;
+      if (still()) this.#log(n ? 'bad' : 'good', `Code review of “${c.title}” finished: ${n ? `${n} serious ${n === 1 ? 'problem' : 'problems'}` : 'nothing serious'}.`, id);
+    }).catch((err: Error) => {
+      if (this.#closing) return;
+      put({ state: 'failed', findings: [], looked: {}, of: '', error: err.message });
+      this.#log('bad', `The code review of “${c.title}” didn’t finish: ${err.message}`, id);
+    }).finally(() => {
+      this.#fixes.delete(`review ${id}`);
+      // It was checked again meanwhile, so what was just read may be out of date.
+      const now = this.#store.get<Change>(`change:${id}`);
+      if (!this.#closing && now?.status === 'ready' && now.report?.sha !== r.sha) this.#review(id);
+    });
+    if (!c.review || c.review.state === 'failed') this.#update(id, (x) => { x.review = { state: 'running', findings: [], looked: {}, of: '' }; });
+    this.#fixes.set(`review ${id}`, job);
+  }
+
+  reviewAgain(id: string) {
+    const c = this.change(id);
+    if (c.status !== 'ready' || c.review?.state === 'running') throw new Refused('It can’t be reviewed right now.');
+    this.#store.put(`read:${id}`, null);
+    this.#update(id, (x) => { delete x.review; });
+    this.#review(id);
+  }
+
+  /** Each finding gets its own fresh copies, so one can't disturb the next. */
+  async #spring(f: Review['findings'][number], live: Build, next: Build) {
+    const folder = realpathSync(mkdtempSync(join(tmpdir(), 'verbier-proof-'))), apps: Running[] = [];
+    try {
+      const replies = await Promise.all([live, next].map(async (b, i) => {
+        const data = join(folder, String(i));
+        mkdirSync(data, { recursive: true });
+        const app = await start(b, Object.fromEntries(next.config.settings.map((s) => [s, 'check'])), data);
+        apps.push(app);
+        return replay(app.port, f.trap!.requests);
+      }));
+      return judge(f, replies[0], replies[1]);
+    } catch { return { ...f, proof: 'read' as const }; } finally {
+      await Promise.all(apps.map((a) => a.stop()));
+      rmSync(folder, { recursive: true, force: true });
+    }
   }
 
   /** Keeps a request that crashed a rollout, so no later version can fail on it unnoticed. */
@@ -435,43 +533,19 @@ export class Engine extends EventEmitter {
 
   /** Hands the evidence to Claude, which edits a private copy of the branch. The result is checked like any other version. */
   fix(id: string, note: string) {
-    const was = this.change(id), unwritten = !!was.problem && !was.steps.length; // Claude had a question before it wrote anything
     const c = this.#update(id, (c) => {
+      if (c.pull) throw new Refused('Fix it where it was written, then push. It is checked again by itself.');
       if (!['ready', 'failed', 'undone', 'sent_back'].includes(c.status)) throw new Refused('Claude can’t work on this change right now.');
-      Object.assign(c, { note: unwritten ? note : this.#brief(c, note), status: 'fixing', progress: 'Claude is reading the evidence', ...(unwritten ? { problem: null } : { attempts: c.attempts + 1 }) });
+      Object.assign(c, { note: this.#brief(c, note), status: 'fixing', progress: 'Claude is reading the evidence', attempts: c.attempts + 1 });
     });
-    if (unwritten) return this.#write(c, `The request:\n\n${c.says}\n\nYou asked:\n${was.problem}\n\nTheir answer:\n${note}`, 'request');
     this.#log('plain', `Fix requested from Claude for “${c.title}”.`, id);
-    this.#write(c, c.note!, 'fix');
+    this.#write(c, c.note!);
   }
 
-  /** Turns a request in plain words into a branch. Claude writes it, and it then goes through every check like any other change. */
-  async request(text: string): Promise<string> {
-    const says = text.trim();
-    if (says.length < 10) throw new Refused('Say a little more about what you want.');
-    if (says.length > 4000) throw new Refused('That is too long. Ask for one change at a time.');
-    const first = says.split(/(?<=[.!?])\s|\n/)[0].replace(/[.\s]+$/, '');
-    const title = first.length > 72 ? `${first.slice(0, 72).replace(/\s+\S*$/, '')}…` : first;
-    const slug = title.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40).replace(/-$/, '') || 'change';
-    let id = slug;
-    const taken = (name: string) => name === (this.#opts.main ?? 'main') || !!this.#store.get(`change:${name}`);
-    for (let n = 2; taken(id); n++) id = `${slug}-${n}`;
-    const live = this.env('prod').live.sha;
-    const c: Change = {
-      id, head: live, author: 'Claude', title, says, status: 'fixing', steps: [], risk: null, report: null, decisions: {},
-      note: null, problem: null, detail: null, progress: 'Claude is reading the code', attempts: 0, updated: Date.now(), wrote: null,
-    };
-    this.#save(c); // before the branch exists, so a scan never mistakes it for someone's push
-    await git(this.#opts.repo, ['update-ref', `refs/heads/${id}`, live, '']);
-    this.#log('plain', `“${title}” requested.`, id);
-    this.#write(c, `The request:\n\n${says}`, 'request');
-    return id;
-  }
-
-  #write(c: Change, brief: string, job: 'fix' | 'request') {
+  #write(c: Change, brief: string) {
     const id = c.id;
     const done = fixBranch(this.#opts.repo, join(this.#opts.data, 'fixing', `${id.replace(/[^\w-]/g, '-')}-${c.head.slice(0, 12)}`), { branch: id, head: c.head, live: this.env('prod').live.sha, title: c.title, says: c.says }, brief, this.#opts.fixer ?? claude,
-      (line) => { if (!this.#closing) this.#update(id, (c) => (c.progress = line)); }, this.#stop.signal, job)
+      (line) => { if (!this.#closing) this.#update(id, (c) => (c.progress = line)); }, this.#stop.signal)
       .then(async (said) => {
         // Claude has just been at work on it, so go straight on to testing the edges. Without that the usual checks still run.
         if (!this.#closing) this.#update(id, (x) => (x.progress = 'Claude is writing tests for what it changed'));
@@ -480,8 +554,8 @@ export class Engine extends EventEmitter {
         await this.scan();
       })
       .catch((err: Error) => {
-        this.#update(id, (c) => Object.assign(c, { status: 'sent_back', progress: null, ...(job === 'request' && { problem: err.message }) }));
-        if (!this.#closing) this.#log('bad', `Claude could not ${job === 'fix' ? 'fix' : 'finish'} “${c.title}”: ${err.message}`, id);
+        this.#update(id, (c) => Object.assign(c, { status: 'sent_back', progress: null }));
+        if (!this.#closing) this.#log('bad', `Claude could not fix “${c.title}”: ${err.message}`, id);
       })
       .finally(() => this.#fixes.delete(id));
     this.#fixes.set(id, done);
@@ -542,6 +616,7 @@ export class Engine extends EventEmitter {
       `The change: ${c.title}`, c.says, '', 'The findings:',
       `- ${r.replayed} requests were sent to the live version and to this change. ${r.same} replies were identical.`,
       ...r.differences.flatMap((d) => [`- ${d.title}${d.when ? ` when ${d.when}` : ''}, in ${d.count - (d.echoes ?? 0)} requests${d.echoes ? `, and ${d.echoes} more that only read those back` : ''}. ${d.impact.map((i) => `Total: ${i.change} ${i.field}`).join(', ')}`, ...d.fields.map((f) => `    ${f.field}: ${f.before} -> ${f.after}`), `    Example: ${d.example.method} ${d.example.path} ${JSON.stringify(d.example.body ?? {}).slice(0, 800)}`]),
+      ...(c.review?.findings ?? []).map((f) => `- Code review, ${f.proof === 'shown' ? 'shown by running it' : f.proof === 'already' ? 'already true of the live version' : 'only from reading the code'}${f.serious ? ', serious' : ''}: ${f.title}. ${f.harm}`),
       `- Undo: ${r.undo.note}`,
       `- ${r.measured ? `${r.untested.length} of ${r.changedLines} changed lines never ran in the comparison.` : 'How much of the new code ran is not known.'}`,
       ...this.blockers(c).map((b) => `- Still needed: ${b.text}`),
@@ -599,7 +674,7 @@ export class Engine extends EventEmitter {
 
   /** A ready-to-paste message for whoever wrote the change, with the evidence included. */
   #brief(c: Change, note: string): string {
-    const lines = [`Please fix the branch "${c.id}" (${c.title}).`, ''];
+    const lines = [`Please fix the branch "${c.pull?.branch ?? c.id}" (${c.title}).`, ''];
     if (note.trim()) lines.push(note.trim(), '');
     if (c.problem) lines.push(`- ${c.problem}`);
     if (c.detail) lines.push('', 'Test output:', c.detail, '');
@@ -613,11 +688,19 @@ export class Engine extends EventEmitter {
       for (const f of d.fields) lines.push(`    ${f.field}: ${f.before} -> ${f.after}`);
       lines.push(`    Example: ${d.example.method} ${d.example.path} ${JSON.stringify(d.example.body ?? {}).slice(0, 1500)}`);
     }
+    for (const f of c.review?.findings.filter((f) => f.proof !== 'already' && c.decisions[f.key]?.verdict !== 'expected') ?? []) {
+      lines.push(`- ${f.title}. ${f.harm}`, `    ${f.file}:${f.line}: ${f.code}`, `    Suggested fix: ${f.fix}`);
+      if (f.proof === 'shown') lines.push(`    To see it: ${f.trap!.requests.map((q) => `${q.method} ${q.path}${q.body === undefined ? '' : ` ${typeof q.body === 'string' ? q.body : JSON.stringify(q.body)}`}`).join(', then ').slice(0, 1500)}`);
+      else lines.push('    Found by reading the code, not by running it. Check that it is real first.');
+    }
     if (r && !r.undo.safe) lines.push(`- ${r.undo.note} Make the database change in steps that both versions can live with.`);
     if (r?.untested.length) lines.push(`- These changed lines never ran: ${r.untested.map((u) => `${u.file}:${u.line}`).join(', ')}.`);
-    lines.push('', 'Add a test that fails before the fix and passes after it.');
+    lines.push('', `Add a test that fails before the fix and passes after it.${c.pull ? ' Then push to the same pull request.' : ''}`);
     return lines.join('\n');
   }
+
+  /** The same message without sending anything back. */
+  brief(id: string) { return this.#brief(this.change(id), ''); }
 
   setSetting(env: EnvName, key: string, value: string) {
     if (!/^[A-Z][A-Z0-9_]{0,63}$/.test(key) || ['PORT', 'PATH', 'HOME', 'TMPDIR'].includes(key) || key.startsWith('NODE_')) throw new Refused('That setting name isn’t allowed.');
@@ -633,6 +716,7 @@ export class Engine extends EventEmitter {
   #allow(id: string, gate: EnvName): Change & { report: Report } {
     const c = this.change(id);
     if (c.status !== 'ready' || !c.report) throw new Refused('This change isn’t ready to move.');
+    if (c.pull?.closed) throw new Refused('Its pull request is closed.');
     const stop = this.blockers(c).find((b) => b.gate === gate || b.gate === 'staging');
     if (stop) throw new Refused(stop.text);
     return c as Change & { report: Report };

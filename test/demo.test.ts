@@ -34,14 +34,16 @@ test('the public demo enforces the same rules as the real thing', { skip }, asyn
   assert.ok(!at('gift-wrapping').blockers.some((b) => b.kind === 'setting'));
   assert.doesNotMatch(JSON.stringify(state()), /secret-value/);
   await assert.rejects(act('undo'), /nothing to undo/);
-  await assert.rejects(act('request', { text: 'Something nobody recorded' }), /Run Verbier/);
+  const hole = at('product-photos').review!.findings.find((f) => f.serious)!;
+  assert.equal(hole.proof, 'shown', 'the planted hole is found and proved');
+  await assert.rejects(act('change/product-photos/decide', { key: hole.key, verdict: 'expected' }), /Say why/);
 });
 
 test('every recorded version has what its page needs', { skip }, async () => {
   const d: Demo = JSON.parse(text);
-  assert.equal(d.requests.length, 2);
-  for (const id of ['discount-codes', 'clearer-order-totals', 'uk-remote-shipping']) assert.equal(d.versions[id].length, 2, `${id} has a fix`);
+  for (const id of ['discount-codes', 'clearer-order-totals', 'uk-remote-shipping', 'product-photos']) assert.equal(d.versions[id].length, 2, `${id} has a fix`);
   for (const [id, list] of Object.entries(d.versions)) for (const [n, v] of list.entries()) {
+    assert.equal(v.change.review!.state, 'done', `${id} ${n} review`);
     assert.equal(v.answers.length, 3, `${id} ${n} answers`);
     assert.ok(v.code.includes('diff --git'), `${id} ${n} code`);
     assert.equal(!!v.rollout, v.change.report!.undo.safe, `${id} ${n} rollout`);

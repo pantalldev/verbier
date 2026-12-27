@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { quoteKey, type Demo, type Frame, type Version } from '../web/src/demo.ts';
 import { Engine } from './engine.ts';
+import { weighty } from './gates.ts';
 import { demoSettings, seed } from './seed.ts';
 import { Traffic } from './traffic.ts';
 import type { Change } from './types.ts';
@@ -11,9 +12,6 @@ import type { Change } from './types.ts';
 // Records a real run on the sample shop for the public demo: real checks, real rollouts and Claude's real replies.
 // Takes about ten minutes and uses your own Claude login. Only ever runs the sample shop.
 const QUESTIONS = ['What would a customer notice?', 'What is the worst that could happen?', 'What should I try before releasing it?'];
-const FREE = 'Offer free shipping in the US on orders over $50. Right now it starts at $100.';
-const VAGUE = 'Make the shipping better please';
-const REPLY = 'Make it clearer. Under the price, tell US customers how much more they need to spend to get free shipping. Don’t change any prices.';
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'verbier-demo-')));
 const say = (text: string) => console.log(`${new Date().toLocaleTimeString()}  ${text}`);
@@ -30,10 +28,10 @@ async function turn<T>(job: () => Promise<T>): Promise<T> {
   try { return await job(); } finally { free++; }
 }
 
-async function shop(name: string) {
+async function shop(name: string, reviewer?: () => Promise<string>) {
   const data = join(root, name), repo = join(data, 'repo');
   await seed(repo);
-  const engine = new Engine({ data, repo, settings: demoSettings });
+  const engine = new Engine({ data, repo, settings: demoSettings, reviewer });
   await engine.open();
   const visitors = new Traffic(() => engine.ports.prod);
   visitors.set(true);
@@ -57,7 +55,7 @@ async function film(engine: Engine, id: string, done: (c: Change) => boolean): P
     if (JSON.stringify(now) !== last) frames.push({ ms: Date.now() - start, ...now });
     last = JSON.stringify(now);
     if (done(c)) return frames;
-    if (Date.now() - start > 10 * 60_000) throw new Error(`Gave up filming ${id}`);
+    if (Date.now() - start > 25 * 60_000) throw new Error(`Gave up filming ${id}`);
     await pause(250);
   }
 }
@@ -73,7 +71,7 @@ async function visit(port: number): Promise<Version['shop']> {
   return { page, quotes };
 }
 
-const rest = (c: Change) => !['queued', 'checking', 'fixing'].includes(c.status) && (c.status !== 'sent_back' || !!c.problem);
+const rest = (c: Change) => !['queued', 'checking', 'fixing'].includes(c.status) && (c.status !== 'ready' || (!!c.review && c.review.state !== 'running')) && (c.status !== 'sent_back' || !!c.problem);
 let today: Version['shop'] | undefined;
 /** What the page shows about one set of findings. */
 async function findings(engine: Engine, id: string): Promise<Pick<Version, 'change' | 'pages' | 'answers'>> {
@@ -108,6 +106,7 @@ async function ship(engine: Engine, id: string): Promise<Frame[]> {
   await engine.settled();
   const c = engine.change(id);
   for (const d of c.report!.differences) engine.decide(id, d.key, 'expected', 'Approved for the recording');
+  for (const f of c.review!.findings.filter(weighty)) engine.decide(id, f.key, 'expected', 'Approved for the recording');
   await engine.toStaging(id);
   await engine.ship(id);
   const frames = await film(engine, id, (c) => c.status !== 'rolling');
@@ -117,13 +116,13 @@ async function ship(engine: Engine, id: string): Promise<Frame[]> {
 }
 
 try {
-  const [main, spare] = await Promise.all([shop('main'), shop('spare')]);
+  const [main, spare] = await Promise.all([shop('main'), shop('spare', async () => '{"findings": []}') /* only its rollouts are shown */]);
   const m = main.engine;
   await until('a minute of visitors', () => m.snapshot().envs.prod.seconds.length >= 61);
   const { trials: _t, answers: _a, ...first } = m.snapshot();
   const state = { ...first, answers: {}, trials: {}, traffic: true, project: 'corner-shop', projects: [{ id: 'corner-shop', name: 'Corner Shop (demo)' }], isolation: '' } as unknown as Demo['state'];
   const ids = first.changes.map((c) => c.id);
-  const versions: Demo['versions'] = {}, requests: Demo['requests'] = [];
+  const versions: Demo['versions'] = {};
   const SHIPPABLE = ids.filter((id) => m.change(id).report?.undo.safe);
 
   const firstRollouts = (async () => {
@@ -143,35 +142,21 @@ try {
 
   const fix = async (id: string) => {
     for (const d of m.change(id).report!.differences) m.decide(id, d.key, d.serious ? 'wrong' : 'expected');
+    for (const f of m.change(id).review!.findings.filter(weighty)) m.decide(id, f.key, 'wrong');
     const writing = await turn(() => { m.fix(id, ''); return film(m, id, rest); });
     if (m.change(id).status !== 'ready') return say(`Claude could not fix ${id}: ${m.change(id).problem}`);
     versions[id].push(await capture(m, id, writing));
   };
-  const request = async (text: string, reply?: string) => {
-    let id = '';
-    let writing = await turn(async () => { id = await m.request(text); return film(m, id, rest); });
-    const entry: Demo['requests'][number] = { id, text };
-    if (m.change(id).problem) {
-      if (!reply) return say(`Claude had a question about “${text}”: ${m.change(id).problem}`);
-      entry.question = { change: structuredClone(m.change(id)), code: '', pages: {}, answers: [], rollout: null, shop: { page: '', quotes: {} }, writing };
-      entry.reply = reply;
-      writing = await turn(() => { m.fix(id, reply); return film(m, id, rest); });
-    }
-    if (m.change(id).status !== 'ready') return say(`Not ready: ${id}: ${m.change(id).problem}`);
-    versions[id] = [await capture(m, id, writing)];
-    requests.push(entry);
-  };
   await Promise.all([
-    fix('discount-codes'), fix('clearer-order-totals'), fix('uk-remote-shipping'), request(FREE), request(VAGUE, REPLY),
+    fix('discount-codes'), fix('clearer-order-totals'), fix('uk-remote-shipping'), fix('product-photos'),
   ]);
   for (const [id, list] of Object.entries(versions)) { const v = list.at(-1)!; if (v.writing && v.change.report?.undo.safe) v.rollout = await ship(m, id); }
   for (const [id, frames] of Object.entries(await firstRollouts)) versions[id][0].rollout = frames;
 
-  requests.sort((a) => (a.reply ? 1 : -1));
-  const out: Demo = { at: Date.now(), state, today: today!, versions, requests };
+  const out: Demo = { at: Date.now(), state, today: today!, versions };
   const file = fileURLToPath(new URL('../web/public/demo.json', import.meta.url));
   writeFileSync(file, JSON.stringify(out));
-  say(`Saved ${Object.values(versions).flat().length} versions and ${requests.length} requests.`);
+  say(`Saved ${Object.values(versions).flat().length} versions.`);
   await Promise.all([main.close(), spare.close()]);
 } finally { rmSync(root, { recursive: true, force: true }); }
 process.exit(0);

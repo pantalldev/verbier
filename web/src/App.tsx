@@ -3,38 +3,26 @@ import { ChangePage } from './Change.tsx';
 import { Environments } from './Environments.tsx';
 import { Pipeline } from './Pipeline.tsx';
 import { backend, useLive, type Act, type State } from './live.ts';
-import { effect } from './plain.ts';
-import { GROUPS, standing, time, type Group } from './status.ts';
+import { effect, reviewed } from './plain.ts';
+import { GROUPS, standing, type Group } from './status.ts';
 
-function Request({ act, busy, demo }: { act: Act; busy: boolean; demo: State['demo'] }) {
-  const [text, setText] = useState('');
-  const ask = (text: string) => void act('request', { text }).then((id) => { if (typeof id === 'string') location.hash = encodeURIComponent(id); });
-  if (demo) return (
-    <section className="request">
-      <h2>What would you like to change?</h2>
-      <p className="soft">Pick one to see Claude build it. Installed on your Mac, you type anything.</p>
-      <div className="row">{demo.requests.map((r) => <button key={r} disabled={busy} onClick={() => ask(r)}>{r}</button>)}</div>
-    </section>
-  );
-  return (
-    <form className="request" onSubmit={(e) => { e.preventDefault(); ask(text); }}>
-      <label htmlFor="request">What would you like to change?</label>
-      <textarea id="request" rows={2} value={text} placeholder="For example: offer free shipping in the US on orders over $50" onChange={(e) => setText(e.target.value)} />
-      <div className="row"><button className="primary" disabled={busy || text.trim().length < 10}>Ask Claude to build it</button><span className="soft">It gets checked like every other change. Customers don’t see it until you release it.</span></div>
-    </form>
-  );
+/** Where changes come from. Writing them happens elsewhere. */
+function Source({ state }: { state: State }) {
+  const github = state.projects.find((p) => p.id === state.project)?.github;
+  if (github) return <p className="soft">Every pull request opened on <a href={`https://github.com/${github}/pulls`} target="_blank" rel="noreferrer">{github}</a> is reviewed and tested here, and again each time it is updated.</p>;
+  return <p className="soft">Build with Claude Code, Codex or anything else. Finished work is reviewed and tested here, and again each time it is updated. {state.demo || state.project === 'corner-shop' ? 'In this sample shop, these stand in for pull requests.' : 'In this project, every branch counts as a change.'}</p>;
 }
 
-function List({ state, act, busy }: { state: State; act: Act; busy: boolean }) {
+function List({ state }: { state: State }) {
   const rows = state.changes.map((c) => ({ c, s: standing(c, state) })).sort((a, b) => a.c.title.localeCompare(b.c.title));
   return (
     <main>
       <h1>Changes</h1>
-      <Request act={act} busy={busy} demo={state.demo} />
+      <Source state={state} />
       {rows.length > 0 && (
         <div className="scroll">
           <table className="list">
-            <thead><tr><th>Change</th><th>Status</th><th>What’s different</th><th>Tests</th><th>Can be undone</th><th>New code tried</th><th>Updated</th></tr></thead>
+            <thead><tr><th>Change</th><th>Status</th><th>Code review</th><th>What’s different</th><th>Tests</th><th>Can be undone</th><th>New code tried</th></tr></thead>
             {(Object.keys(GROUPS) as Group[]).map((g) => {
               const items = rows.filter((r) => r.s.group === g);
               return items.length > 0 && (
@@ -44,13 +32,13 @@ function List({ state, act, busy }: { state: State; act: Act; busy: boolean }) {
                     const r = c.report, serious = r?.differences.some((d) => d.serious && c.decisions[d.key]?.verdict !== 'expected'), tests = c.steps[1]?.state;
                     return (
                       <tr key={c.id}>
-                        <td><a href={`#${encodeURIComponent(c.id)}`}>{c.title}</a></td>
+                        <td><a href={`#${encodeURIComponent(c.id)}`}>{c.title}</a>{c.pull && <span className="soft"> #{c.pull.number}</span>}</td>
                         <td className={s.bad ? 'bad' : ''}>{s.label}</td>
+                        <td className={reviewed(c)[1]}>{reviewed(c)[0]}</td>
                         <td className={serious ? 'bad' : ''}>{effect(c)}</td>
                         <td className={tests === 'failed' ? 'bad' : r?.testsEdited.length ? 'warn' : ''}>{tests === 'failed' ? 'Failed' : tests === 'passed' ? (r?.testsEdited.length ? 'Passed, edited' : 'Passed') : ''}</td>
                         <td className={r && !r.undo.safe ? 'bad' : ''}>{r ? (r.undo.safe ? 'Yes' : 'No') : ''}</td>
                         <td className={r?.untested.length ? 'warn' : ''}>{r ? (!r.measured ? 'Not known' : r.untested.length ? `${r.changedLines - r.untested.length} of ${r.changedLines} lines` : 'All') : ''}</td>
-                        <td>{time(c.updated)}</td>
                       </tr>
                     );
                   })}
@@ -79,7 +67,7 @@ export function App() {
 
   const act: Act = async (path, body) => {
     setBusy(true);
-    try { const made = await backend.post(`${state!.project}/${path}`, body); setError(null); return made ?? true; }
+    try { await backend.post(`${state!.project}/${path}`, body); setError(null); return true; }
     catch (err) { setError((err as Error).message); return false; }
     finally { setBusy(false); }
   };
@@ -109,7 +97,7 @@ export function App() {
       {pipeline ? <Pipeline path={hash.slice('/github/'.length)} root="#/github" />
         : environments ? <Environments state={state} act={act} busy={busy} />
         : change ? <ChangePage key={`${state.project}/${change.id}`} change={change} state={state} act={act} busy={busy} />
-        : <List state={state} act={act} busy={busy} />}
+        : <List state={state} />}
     </>
   );
 }

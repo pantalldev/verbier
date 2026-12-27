@@ -1,4 +1,4 @@
-import { blockers } from '../../server/gates.ts';
+import { blockers, weighty } from '../../server/gates.ts';
 import type { Answer, Change, Event, Step } from '../../server/types.ts';
 import type { Backend, State } from './live.ts';
 
@@ -14,7 +14,7 @@ export type Version = {
   /** The same version after Claude wrote requests aimed at it. */
   harder?: Pick<Version, 'change' | 'pages' | 'answers'> & { writing: Frame[] };
 };
-export type Demo = { at: number; state: Omit<State, 'demo'>; today: Version['shop']; versions: Record<string, Version[]>; requests: { id: string; text: string; reply?: string; question?: Version }[] };
+export type Demo = { at: number; state: Omit<State, 'demo'>; today: Version['shop']; versions: Record<string, Version[]> };
 
 const LOCAL = 'This demo replays a recorded run, and that wasn’t part of it. Run Verbier on your Mac to do anything you like.';
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -27,7 +27,7 @@ export function demo(file: string): Backend {
   const watchers = new Set<(s: State) => void>();
   const ready = data.then((d) => {
     rec = d;
-    state = { ...structuredClone(d.state), demo: { requests: d.requests.map((r) => r.text), replies: Object.fromEntries(d.requests.flatMap((r) => (r.reply ? [[r.id, r.reply]] : []))) } };
+    state = { ...structuredClone(d.state), demo: true };
     refresh();
   });
   const refresh = () => {
@@ -83,17 +83,9 @@ export function demo(file: string): Backend {
     });
   }
 
-  async function act(path: string, b: Record<string, unknown>): Promise<string | undefined> {
-    const [, what, name = '', verb] = /^[^/]+\/(change|undo|traffic|setting|request)(?:\/([^/]+)\/(\w+))?$/.exec(path) ?? [];
+  async function act(path: string, b: Record<string, unknown>): Promise<void> {
+    const [, what, name = '', verb] = /^[^/]+\/(change|undo|traffic|setting)(?:\/([^/]+)\/(\w+))?$/.exec(path) ?? [];
     const { prod, staging } = state.envs;
-    if (what === 'request') {
-      const r = rec.requests.find((r) => r.text === b.text) ?? refuse(LOCAL);
-      if (state.changes.some((c) => c.id === r.id)) return r.id;
-      const v = r.question ?? rec.versions[r.id][0];
-      state.changes = [...state.changes, { ...structuredClone(v.change), decisions: {}, status: 'fixing', progress: 'Claude is reading the code', report: null, steps: [], problem: null, wrote: null, blockers: [] }];
-      void write(r.id, v.writing!, v.change);
-      return r.id;
-    }
     if (what === 'undo') {
       if (prod.rollout) {
         const { changeId, title } = prod.rollout;
@@ -113,13 +105,20 @@ export function demo(file: string): Backend {
     if (what === 'setting') {
       const env = b.env as 'staging' | 'prod', key = String(b.key);
       state.envs = { ...state.envs, [env]: { ...state.envs[env], settings: [...state.envs[env].settings, key] } }; // only the name: the value is dropped
-      return log('plain', `${key} was added to ${env}.`, null, env) as undefined;
+      return log('plain', `${key} was added to ${env}.`, null, env);
     }
     if (what !== 'change') refuse(LOCAL);
     const id = decodeURIComponent(name), c = find(id), v = version(id);
     if (verb === 'decide') {
+      const f = c.review?.findings.find((f) => f.key === b.key), why = String(b.why ?? '').trim();
+      if (f) {
+        if (b.verdict === 'expected' && weighty(f) && why.length < 8) refuse('Say why it’s fine to release. It will be kept with the release.');
+        const { [f.key]: _, ...others } = c.decisions;
+        edit(id, { decisions: b.verdict ? { ...others, [f.key]: { verdict: b.verdict as 'wrong', saw: '', ...(why && { why }) } } : others });
+        if (b.verdict === 'expected') log('plain', `Accepted from the code review of “${c.title}”: ${f.title}. Reason: ${why}`, id);
+        return;
+      }
       const d = c.report?.differences.find((d) => d.key === b.key) ?? refuse('That difference is no longer open.');
-      const why = String(b.why ?? '').trim();
       if (b.verdict === 'expected' && d.serious && why.length < 8) refuse('Say why this is right. It will be kept with the release.');
       const { [d.key]: _, ...others } = c.decisions;
       edit(id, { decisions: b.verdict ? { ...others, [d.key]: { verdict: b.verdict as 'expected', saw: '', ...(why && { why }) } } : others });
@@ -137,13 +136,11 @@ export function demo(file: string): Backend {
         void release(id, v!);
       }
     } else if (verb === 'fix') {
-      const asked = rec.requests.find((r) => r.id === id);
-      if (c.problem && asked?.question) { const made = rec.versions[id][0]; edit(id, { status: 'fixing', progress: 'Claude is reading the code', problem: null }); void write(id, made.writing!, made.change); return; }
       const next = rec.versions[id]?.[(at[id] ?? 0) + 1] ?? refuse(LOCAL);
-      if (c.status !== 'undone' && !c.report?.differences.some((d) => d.serious) && c.report?.undo.safe) refuse('In this recording, Claude fixes it once something wrong has been found. Test it harder, or release it, to see what.');
+      if (c.status !== 'undone' && !c.report?.differences.some((d) => d.serious) && !c.review?.findings.some(weighty) && c.report?.undo.safe) refuse('In this recording, Claude fixes it once something wrong has been found. Test it harder, or release it, to see what.');
       at[id] = (at[id] ?? 0) + 1;
       hard[id] = false;
-      edit(id, { status: 'fixing', progress: 'Claude is reading the evidence', report: null });
+      edit(id, { status: 'fixing', progress: 'Claude is reading the evidence', report: null, review: undefined });
       void write(id, next.writing!, next.change);
     } else if (verb === 'harder') {
       const more = rec.versions[id]?.[at[id] ?? 0]?.harder ?? refuse(LOCAL);
@@ -163,7 +160,7 @@ export function demo(file: string): Backend {
 
   return {
     watch(_project, show, lost) { watchers.add(show); ready.then(() => show(state), lost); return () => watchers.delete(show); },
-    async post(path, body) { const made = await act(path, (body ?? {}) as Record<string, unknown>); refresh(); return made; },
+    async post(path, body) { await act(path, (body ?? {}) as Record<string, unknown>); refresh(); },
     async get(path) {
       await ready;
       const [, name, what, n] = /\/change\/([^/]+)\/(code|page)(?:\/(\d+))?$/.exec(path) ?? [];

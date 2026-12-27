@@ -4,26 +4,28 @@ import { fileURLToPath } from 'node:url';
 import type { AppConfig } from './build.ts';
 import { Engine, type Options } from './engine.ts';
 import { git } from './git.ts';
+import { openPulls, slug } from './pulls.ts';
 import { demoSettings, seed, type Recorded } from './seed.ts';
 import { Traffic } from './traffic.ts';
 
 export const home = process.env.VERBIER_DATA ?? fileURLToPath(new URL('../.data', import.meta.url));
 type Entry = { id: string; name: string; guide: string | null };
-export type Project = { id: string; name: string; engine: Engine; traffic: Traffic };
+export type Project = { id: string; name: string; engine: Engine; traffic: Traffic; github: string | null };
 
 const list = join(home, 'projects.json');
 const entries = (): Entry[] => (existsSync(list) ? JSON.parse(readFileSync(list, 'utf8')) : []);
 
 /** Takes a private copy of a repository. The original is only ever read. */
 export async function add(from: string, guide?: string) {
-  const id = basename(from).replace(/\.git$/, '').toLowerCase().replace(/[^a-z0-9-]+/g, '-');
+  const github = slug(from), base = basename(from).replace(/\.git$/, '').toLowerCase().replace(/[^a-z0-9-]+/g, '-');
+  const id = base === 'corner-shop' && github ? `${base}-github` : base;
   if (id === 'corner-shop' || entries().some((e) => e.id === id)) throw new Error(`${id} is already here.`);
   const folder = join(home, id);
   mkdirSync(folder, { recursive: true });
   const source = existsSync(from) ? resolve(from) : from;
   await git(home, ['clone', '-q', '--bare', '--no-hardlinks', '--', source, join(folder, 'repo')]);
   const config = guide ? JSON.parse(readFileSync(join(guide, 'verbier.json'), 'utf8')) : null;
-  writeFileSync(list, JSON.stringify([...entries(), { id, name: config?.name ?? id, guide: guide ? resolve(guide) : null }], null, 1));
+  writeFileSync(list, JSON.stringify([...entries(), { id, name: config?.name ?? github ?? id, guide: guide ? resolve(guide) : null }], null, 1));
   return id;
 }
 
@@ -36,7 +38,9 @@ export async function openAll(port: number, traffic: boolean): Promise<Project[]
     const repo = join(home, p.id, 'repo');
     const read = <T>(file: string): T | undefined => (p.guide ? JSON.parse(readFileSync(join(p.guide, file), 'utf8')) : undefined);
     const recording = read<Recorded[]>('recording.json');
+    const github = slug(await git(repo, ['remote', 'get-url', 'origin']).catch(() => ''));
     const engine = new Engine({
+      ...(github && { pulls: () => openPulls(repo, github) }),
       data: join(home, p.id), repo, main: await git(repo, ['symbolic-ref', '--short', 'HEAD']), follow: p.id !== 'corner-shop',
       config: read<AppConfig>('verbier.json'), recording, settings: p.settings, ports: { staging: port + 20 + i, prod: port + 30 + i },
     });
@@ -45,6 +49,6 @@ export async function openAll(port: number, traffic: boolean): Promise<Project[]
     const pages = recording?.filter((r) => r.method === 'GET').map((r) => r.path);
     const visitors = new Traffic(() => engine.ports.prod, pages);
     visitors.set(traffic);
-    return { id: p.id, name: p.name, engine, traffic: visitors };
+    return { id: p.id, name: p.name, engine, traffic: visitors, github };
   }));
 }

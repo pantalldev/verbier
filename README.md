@@ -1,18 +1,18 @@
 # Verbier
 
-**Ask for a change in plain words. See what customers would notice. Release it, and take it back if it goes wrong.**
+**Open a pull request. Verbier reviews the code, tests it, shows what customers would notice, and releases it safely. You don't need to read code.**
 
 **[Try it in your browser](https://pantalldev.github.io/verbier/)** (a recorded run on a sample shop, nothing to install)
 
-AI can write code in minutes. Knowing whether that code is safe to release still takes someone who can read it. Verbier runs the new version next to the live one and shows what actually behaves differently, so the person who asked for a change can be the one who approves it. Engineers get the full evidence one tab away: the code, the test output, the lines that never ran and the exact requests.
+Claude Code and Codex can write a change in minutes. Knowing whether it is safe to release still takes someone who can read it. Verbier takes over once the change is written. It reads the code for problems, tries to prove each one, runs the new version next to the live one and shows what actually behaves differently, so the person who asked for a change can be the one who approves it. Engineers get the full evidence one tab away: the code, the test output, the lines that never ran and the exact requests.
 
 ## What you do
 
-1. **Ask.** “Offer free shipping in the US on orders over $50.” Claude writes it. If the request could mean different things, Claude asks instead of guessing.
-2. **Look.** Each difference is a sentence, such as *Shipping becomes $0.00, only seen when country is US and subtotal is $68.00*, with an example of today and after. You say whether each one is right.
-3. **Test it harder.** Claude reads the change and writes up to 25 requests aimed at its edges, such as an order with no postcode. Verbier runs them on both versions and shows what they found. Changes Claude writes get this automatically.
-4. **Try it.** Use today’s version and the new one side by side, on throwaway data.
-5. **Ask about it.** Claude answers from the code and the findings. It can’t approve anything.
+1. **Open a pull request.** Build the change on your computer with whatever you like. Opening the pull request starts everything below, and every push to it starts it again.
+2. **Read the review.** Claude reads the change for security, privacy, saved data, reliability, speed and completeness. Each problem is one sentence, such as *Orders over $1,000 are charged no tax at all*. Where it can, Verbier tries the problem on the running app and marks it **confirmed** or **not confirmed**.
+3. **See what's different.** Each difference is a sentence, such as *Tax becomes $0.00, only seen when subtotal is $1,238.00 or more*, with an example of today and after. You say whether each one is right.
+4. **Try it.** Use today’s version and the new one side by side, on throwaway data. Ask Claude questions about it, or have it **test harder** with requests aimed at the change's edges.
+5. **Send it back if it's wrong.** **Copy what to fix** gives you a message with all the evidence to paste into Claude Code. Push, and it is checked again.
 6. **Release.** It goes to 5% of customers, then 50%, then everyone, and comes back by itself if it starts failing. You can undo it afterwards with one button.
 
 ## Run it
@@ -27,20 +27,21 @@ npm run build
 npm start        # http://localhost:4100
 npm test
 npm run reset    # start the demo again (stop Verbier first)
-npm run add -- ../my-app my-guide   # bring in a real project; the original is only read
+npm run add -- https://github.com/me/my-app   # follow its pull requests (needs the gh command, signed in)
 ```
 
 ## What Verbier does with a change
 
-1. **Dev.** The branch is combined with what is live, packaged once, and has to pass its own tests.
+1. **Dev.** The pull request is combined with what is live, packaged once, and has to pass its own tests.
 2. **Compare.** The live version and the new one answer the same 200 recorded requests. Differences are grouped, and where one simple rule explains a group, Verbier says so: *tax becomes $0.00, only seen when the subtotal is $1,238.00 or more.* It describes the requests it replayed, so the real cutoff may be lower.
 3. **Undo check.** The old version is run against data the new one has already changed. If it breaks, the change can't be undone, and it isn't allowed into prod.
-4. **Staging.** The exact package that was tested runs with staging settings.
-5. **Prod.** It goes to 5% of visitors, then 50%, then everyone. If it fails more often than the live version, it is undone automatically.
+4. **Code review.** Claude reads the change and says beforehand what the app would reply if each problem is real. Verbier sends those requests to fresh copies of the new version and the live one. If the new one replies that way and the live one doesn't, the problem is confirmed. If both do, it isn't this change's fault and doesn't stop it. A serious problem, confirmed or not, blocks the release until it is fixed or someone writes down why it's fine.
+5. **Staging.** The exact package that was tested runs with staging settings.
+6. **Prod.** It goes to 5% of visitors, then 50%, then everyone. If it fails more often than the live version, it is undone automatically.
 
 ## When something is wrong
 
-- **Claude fixes it.** Verbier hands Claude Code the evidence and your note. Claude can only edit files in a private copy of the branch: no shell, no web. If the branch clashes with something already live, it gets both sides to join. The result goes through every check again.
+- **It goes back to where it was written.** For a pull request, you copy the evidence into your own session and push. For a branch in a project that isn't on GitHub, Claude can fix it here instead. Claude can only edit files in a private copy of the branch: no shell, no web. If the branch clashes with something already live, it gets both sides to join. The result goes through every check again.
 - **Crashes become checks.** A request that crashes a rollout is kept and replayed against every later change.
 - **Approvals cover only what you saw.** If the numbers change, you are asked again. Accepting something serious needs a written reason, which goes in the log.
 - **Rewritten tests are called out.** A change that edits its own existing tests is called out, because passing them proves less.
@@ -59,14 +60,15 @@ The local version runs everything on one Mac. The GitHub version uses three repo
 
 ## The demo
 
-A small shop with six changes, all written by Claude and all passing their own unit tests. Four hide a problem:
+A small shop with seven changes, all written by Claude and all passing their own unit tests. Five hide a problem:
 
 | Change | Hidden problem | Caught by |
 |---|---|---|
-| Discount codes | Large orders pay no tax | Comparing behaviour |
+| Product photos | Anyone can download the shop's private files | Code review |
+| Discount codes | Large orders pay no tax | Comparing behaviour, and code review |
 | Gift wrapping | Prod is missing a key | Settings check |
 | Rename a column | The old version breaks, so there is no undo | Undo check |
-| Remote UK shipping | Crashes when the postcode is blank | Test it harder, or the gradual rollout |
+| Remote UK shipping | Crashes when the postcode is blank | Code review, test it harder, or the gradual rollout |
 | Home page wording | None | |
 | Faster product lookup | None | |
 
@@ -92,7 +94,8 @@ So a comparison is only as good as the requests it replays. A clean result means
 
 ## Decisions worth explaining
 
-- **Evidence, not opinion.** Claude writes changes and answers questions, but no AI decides whether a change is safe. Every finding comes from running the code.
+- **Evidence before opinion.** An AI review alone would leave you guessing which comments are real. Here Claude has to quote a line that exists and predict what the app will do, and the running app decides whether it was right. What couldn't be shown is labelled as not confirmed.
+- **No AI approves anything.** Claude's review can stop a release, but it can't let one through.
 - **Plain words are written by code, not by AI.** The sentence for each difference is built from the replies themselves, so it can’t be a summary that got it wrong.
 - **The public demo is a recording of the real thing.** `npm run demo` runs the sample shop through real checks, real Claude replies and real rollouts, and saves them. The browser replays them under the same release rules (`gates.ts`). Claude’s working time is shortened.
 - **A change can't rewrite its own exam.** The recorded requests and risk rules come from the live version.
@@ -112,9 +115,12 @@ So a comparison is only as good as the requests it replays. A clean result means
 - It only sees differences that a request triggers, whether recorded or written by Claude. A crash can also hide other differences until it is fixed.
 - It watches for failed requests during a rollout. A wrong answer that returns successfully won't trigger an undo.
 - Settings are stored in a local file only you can read, not in a secrets manager.
+- The code review can miss things and can be wrong. It hasn't been measured on real bugs yet: the results above are for the comparison only.
+- Pull requests from forks are ignored, because anyone can open one on a public repository and its code would run on your machine.
+- Releasing here doesn't merge the pull request. Work merged on GitHub first shows up as a change of its own until it is released.
 - The page has no login and only answers on this machine.
 - It supports Node apps, and needs a short `verbier.json` and a recording for each one.
 
 ## Layout
 
-`server/engine.ts` runs the pipeline, `gates.ts` holds the release rules, `compare.ts` finds and explains differences, `router.ts` splits traffic, `coverage.ts` finds untested lines, `images.ts` compares container images, `record.ts` saves results for the public page, `sample/` is the shop used by the local demo and tests (like `corner-shop`, with a storefront), `demo.ts` records the public demo, and `web/` is the interface.
+`server/engine.ts` runs the pipeline, `gates.ts` holds the release rules, `pulls.ts` follows pull requests, `review.ts` runs the code review and its proofs, `compare.ts` finds and explains differences, `router.ts` splits traffic, `coverage.ts` finds untested lines, `images.ts` compares container images, `record.ts` saves results for the public page, `sample/` is the shop used by the local demo and tests (like `corner-shop`, with a storefront), `demo.ts` records the public demo, and `web/` is the interface.

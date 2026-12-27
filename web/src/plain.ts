@@ -1,4 +1,5 @@
 import type { Difference } from '../../server/compare.ts';
+import { weighty } from '../../server/gates.ts';
 import type { Item } from './live.ts';
 
 const NONE = ['(not there)', '(nothing)'];
@@ -68,6 +69,16 @@ export function reach(d: Difference): string {
   return d.impact.length ? `${when} Added up, that is ${list(d.impact.map((i) => `${i.change} ${label(i.field)}`))}.` : when;
 }
 
+/** The code review in a few words, for the list. */
+export function reviewed(c: Item): [string, 'good' | 'warn' | 'bad' | ''] {
+  const r = c.review;
+  if (!r || !c.report) return ['', ''];
+  if (r.state !== 'done') return r.state === 'failed' ? ['Didn’t finish', 'warn'] : ['Running', ''];
+  if (r.skipped) return ['Not needed', ''];
+  const risky = r.findings.filter(weighty), open = risky.filter((f) => c.decisions[f.key]?.verdict !== 'expected').length;
+  return risky.length ? [open ? `${open} serious` : 'Accepted', open ? 'bad' : ''] : ['Nothing serious', ''];
+}
+
 export type Line = { ask: string; answer: string; tone: 'good' | 'warn' | 'bad' | ''; why?: string };
 /** The questions someone would ask before releasing, answered from the checks. */
 export function answers(c: Item): Line[] {
@@ -75,7 +86,10 @@ export function answers(c: Item): Line[] {
   if (!r) return [];
   const serious = r.differences.filter((d) => d.serious).length, crash = r.differences.some((d) => d.broke);
   const missing = [...new Set(c.blockers.flatMap((b) => b.settings ?? []))];
+  const [review, tone] = reviewed(c), risky = c.review?.findings.filter(weighty) ?? [];
   const out: Line[] = [
+    c.review?.state !== 'done' ? { ask: 'Is the code safe?', answer: 'Not known', tone: 'warn', why: c.review?.state === 'failed' ? 'The code review didn’t finish.' : 'Claude is still reading it.' }
+      : { ask: 'Is the code safe?', answer: review, tone: risky.length ? tone || 'warn' : 'good', why: c.review.skipped ? 'Only wording changed.' : risky.length ? `${risky[0].title}.${risky.length > 1 ? ` And ${risky.length - 1} more.` : ''}` : 'Claude read the change and the code around it for security, privacy, saved data, reliability, speed and completeness.' },
     r.differences.length
       ? { ask: 'What would customers notice?', answer: count(r.differences.length, 'difference'), tone: serious ? 'bad' : '', why: `${r.replayed - r.same} of ${r.replayed} test requests got a different reply.${serious ? ` ${serious === 1 ? 'One is' : `${serious} are`} critical.` : ''}` }
       : { ask: 'What would customers notice?', answer: 'Nothing', tone: 'good', why: `All ${r.replayed} test requests got the same reply as today.` },

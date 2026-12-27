@@ -1,6 +1,8 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { Difference } from './Difference.tsx';
+import { CodeReview } from './Review.tsx';
 import { backend, type Act, type Item, type State } from './live.ts';
+import { weighty } from '../../server/gates.ts';
 import { answers } from './plain.ts';
 import { percent, short, standing, time, undecided } from './status.ts';
 
@@ -11,6 +13,12 @@ function Code({ url }: { url: string }) {
   const [code, setCode] = useState<string | null>(null);
   useEffect(() => { void backend.get(url).then((r) => setCode(r.code)); }, [url]);
   return <pre className="code">{code === null ? 'Loading…' : code.split('\n').map((l, i) => <span key={i} className={/^\+(?!\+\+)/.test(l) ? 'add' : /^-(?!--)/.test(l) ? 'cut' : /^(diff|@@)/.test(l) ? 'at' : ''}>{l || ' '}</span>)}</pre>;
+}
+
+/** Fixing happens where the change was written, so this hands over everything needed to do it there. */
+function Copy({ url, main }: { url: string; main: boolean }) {
+  const [done, setDone] = useState(false);
+  return <button className={main ? 'primary' : ''} onClick={() => void backend.get(url).then((r) => navigator.clipboard.writeText(r.brief)).then(() => { setDone(true); setTimeout(() => setDone(false), 4000); })}>{done ? 'Copied. Paste it into Claude Code' : 'Copy what to fix'}</button>;
 }
 
 function Setting({ env, name, act, busy }: { env: string; name: string; act: Act; busy: boolean }) {
@@ -31,12 +39,13 @@ function Checks({ change: c }: { change: Item }) {
     const s = c.steps[i]?.state;
     return s === 'passed' ? ['Passed', 'good'] : s === 'failed' ? ['Failed', 'bad'] : s === 'running' ? ['Running', ''] : ['Pending', ''];
   };
-  const missing = c.blockers.filter((b) => b.kind === 'setting');
+  const missing = c.blockers.filter((b) => b.kind === 'setting'), risks = c.review?.findings.filter(weighty).length ?? 0;
   const rows: [string, [string, Tone], ReactNode][] = [
     ['Build', step(0), r ? <>Package <code>{short(r.digest)}</code>, commit <code>{short(c.head)}</code> merged onto production <code>{short(r.baseSha)}</code></> : c.steps[0]?.note],
     ['Unit tests', step(1), c.detail ? <details open><summary>Output</summary><pre>{c.detail}</pre></details>
       : r?.testsEdited.length ? <span className="warn">Edits existing tests in <code>{r.testsEdited.join(', ')}</code>. A pass is weaker evidence.</span> : r ? 'No existing tests edited' : ''],
     ['Behavior comparison', !r ? step(2) : r.replayed === r.same ? ['Identical', 'good'] : [`${r.replayed - r.same} differ`, undecided(c) ? 'warn' : ''], r ? `${r.replayed} requests replayed against production and this change: ${r.same} identical, ${r.replayed - r.same} different${r.aimed ? `. ${r.aimed} written for this change by Claude` : ''}${r.unsteady ? `, ${r.unsteady} left out because production answers them differently each time` : ''}${r.lessons ? `. Includes ${r.lessons} crash checks` : ''}` : ''],
+    ['Code review', c.review?.state === 'done' ? (risks ? [`${risks} serious`, 'bad'] : ['Nothing serious', 'good']) : c.review?.state === 'failed' ? ['Failed', 'bad'] : ['Pending', ''], c.review?.state === 'done' && !c.review.skipped ? `${c.review.findings.length} findings: ${c.review.findings.filter((f) => f.proof === 'shown').length} confirmed by running them, ${c.review.findings.filter((f) => f.proof === 'read').length} from reading only, ${c.review.findings.filter((f) => f.proof === 'already').length} already in production` : c.review?.error ?? ''],
     ['Rollback', step(3), r ? (r.undo.safe ? 'Production’s current version works on data written by this change' : r.undo.note) : ''],
   ];
   if (r) {
@@ -121,11 +130,11 @@ export function ChangePage({ change: c, state, act, busy }: Props) {
   const missing = c.blockers.filter((b) => b.kind === 'setting');
   const canStage = c.status === 'ready' && !!r && !inStaging && !c.blockers.some((b) => b.gate === 'staging');
   const previous = released && prod.live.changeId === c.id && !prod.rollout ? prod.history[0] : undefined;
-  const form = writing || s.next === 'reply';
+  const risky = (c.review?.findings ?? []).filter(weighty), waiting = open + risky.filter((f) => !c.decisions[f.key]).length, items = total + risky.length;
 
   const stages: [string, string, Tone][] = [
     ['Checked', c.steps.some((x) => x.state === 'failed') ? 'Something failed' : passed === 4 ? 'All checks finished' : c.steps.find((x) => x.state === 'running')?.name ?? 'Not yet', c.steps.some((x) => x.state === 'failed') ? 'bad' : passed === 4 ? 'good' : ''],
-    ['Reviewed', !r ? 'Not yet' : !total ? 'Nothing to decide' : r.simpleOnly ? 'Not needed, only wording changed' : rejected ? `${rejected} marked wrong` : open ? `${total - open} of ${total} decided` : 'You approved it', rejected ? 'bad' : r && !open ? 'good' : ''],
+    ['Reviewed', !r ? 'Not yet' : rejected ? `${rejected} marked wrong` : c.review?.state === 'failed' && !c.decisions['review:skip'] ? 'Code review didn’t finish' : c.review?.state === 'running' || !c.review ? 'Claude is reading the code' : r.simpleOnly ? 'Not needed, only wording changed' : !items ? 'Nothing to decide' : waiting ? `${items - waiting} of ${items} decided` : 'You approved it', rejected ? 'bad' : r && !waiting && (c.review?.state === 'done' || c.decisions['review:skip']) ? 'good' : ''],
     ['On staging', inStaging ? 'Your team can see it' : released || rolling ? 'Done' : 'Not yet', inStaging || released || rolling ? 'good' : ''],
     ['Released', released ? 'Every customer has it' : rolling ? `${prod.rollout?.percent ?? 0}% of customers` : c.status === 'undone' ? 'Taken back' : 'Not yet', released ? 'good' : c.status === 'undone' ? 'bad' : ''],
   ];
@@ -143,19 +152,20 @@ export function ChangePage({ change: c, state, act, busy }: Props) {
         <div><h2 className={s.bad ? 'bad' : ''}>{s.label}</h2><p>{s.reason}</p></div>
         <Rollout change={c} state={state} />
         {s.next === 'setting' && missing.flatMap((b) => b.settings!.map((k) => <Setting key={b.gate + k} env={b.gate} name={k} act={act} busy={busy} />))}
-        {form ? (
+        {writing ? (
           <form onSubmit={(e) => { e.preventDefault(); setWriting(false); void act(`${me}/fix`, { note }).then((ok) => ok && setNote('')); }}>
-            {(!state.demo || s.next === 'reply') && <><label htmlFor="note">{s.next === 'reply' ? 'Your answer' : 'Anything Claude should know? It already gets everything on this page.'}</label>
-            <textarea id="note" rows={3} autoFocus={writing} readOnly={!!state.demo} value={note || (state.demo?.replies[c.id] ?? '')} onChange={(e) => setNote(e.target.value)} /></>}
-            <div className="row"><button className="primary" disabled={busy || (s.next === 'reply' && !state.demo && note.trim().length < 2)}>{s.next === 'reply' ? 'Send to Claude' : 'Ask Claude to fix it'}</button>
-              {s.next !== 'reply' && <button type="button" onClick={() => setWriting(false)}>Cancel</button>}
+            {!state.demo && <><label htmlFor="note">Anything Claude should know? It already gets everything on this page.</label>
+            <textarea id="note" rows={3} autoFocus value={note} onChange={(e) => setNote(e.target.value)} /></>}
+            <div className="row"><button className="primary" disabled={busy}>Ask Claude to fix it</button>
+              <button type="button" onClick={() => setWriting(false)}>Cancel</button>
               {!state.demo && ['ready', 'failed', 'undone'].includes(c.status) && <button type="button" disabled={busy} onClick={() => { setWriting(false); void act(`${me}/back`, { note }); }}>Send back to the author instead</button>}</div>
           </form>
         ) : undoing && previous ? (
           <div className="row"><span>Every customer goes back to “{previous.title}”.</span><button className="danger" disabled={busy} onClick={() => { setUndoing(false); void act('undo'); }}>Undo this release</button><button onClick={() => setUndoing(false)}>Cancel</button></div>
         ) : (
           <div className="row">
-            {s.next === 'fix' && <button className="primary" disabled={busy} onClick={() => setWriting(true)}>Ask Claude to fix it</button>}
+            {s.next === 'fix' && !c.pull && <button className="primary" disabled={busy} onClick={() => setWriting(true)}>Ask Claude to fix it</button>}
+            {!state.demo && (s.next === 'fix' || c.pull) && canFix && !c.pull?.closed && <Copy url={`${state.project}/${me}/brief`} main={s.next === 'fix' && !!c.pull} />}
             {s.next === 'release' && <button className="primary" disabled={busy} onClick={() => act(`${me}/ship`)}>Release to customers</button>}
             {canStage && <button className={s.next === 'staging' ? 'primary' : ''} disabled={busy} onClick={() => act(`${me}/staging`)}>Put on staging</button>}
             {r && !released && !rolling && !state.trials[c.id] && <button disabled={busy} onClick={() => act(`${me}/try`)}>Try it</button>}
@@ -164,7 +174,7 @@ export function ChangePage({ change: c, state, act, busy }: Props) {
             {!state.demo && released && <a href={`http://localhost:${prod.port}/`} target="_blank" rel="noreferrer">Open the live site</a>}
             {rolling && <button className="danger" disabled={busy} onClick={() => act('undo')}>Stop and take it back</button>}
             {previous && <button disabled={busy} onClick={() => setUndoing(true)}>Undo this release</button>}
-            {canFix && s.next !== 'fix' && <button onClick={() => setWriting(true)}>Ask for something different</button>}
+            {c.pull && <a href={c.pull.url} target="_blank" rel="noreferrer">Open pull request #{c.pull.number}</a>}
           </div>
         )}
         {c.status === 'sent_back' && !c.problem && c.note && <details><summary>What the author was told</summary><pre>{c.note}</pre></details>}
@@ -179,6 +189,7 @@ export function ChangePage({ change: c, state, act, busy }: Props) {
       {tab === 'summary' && !r && <p className="soft pending">{['checking', 'queued', 'fixing'].includes(c.status) ? 'The findings appear here when the checks finish.' : 'There are no findings yet. See Technical evidence for what ran.'}</p>}
       {tab === 'summary' && r && (
         <>
+          <CodeReview change={c} act={act} busy={busy} demo={!!state.demo} />
           {total > 0 && (
             <section>
               <h2>What’s different <span className="soft">{r.simpleOnly ? 'only wording files changed, so you don’t have to decide' : open ? 'decide on each one' : 'all decided'}</span></h2>

@@ -59,6 +59,16 @@ export const changes: SampleChange[] = [
     ],
   },
   {
+    branch: 'product-photos',
+    title: 'Add product photos',
+    says: 'Serves a photo for each product, ready for the new home page. Nothing on the site changes yet.',
+    edits: [
+      { file: 'photos/mug.svg', put: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40"><path d="M8 10h20v18a4 4 0 0 1-4 4H12a4 4 0 0 1-4-4z" fill="#35538f"/></svg>\n` },
+      { file: 'src/server.ts', find: `import { all } from './catalog.ts';`, put: `import { existsSync, readFileSync } from 'node:fs';\nimport { join } from 'node:path';\nimport { all } from './catalog.ts';` },
+      { file: 'src/server.ts', find: `  if (route === 'GET /products')`, put: `  if (route.startsWith('GET /photos/')) {\n    const file = join('photos', decodeURIComponent(req.url!.slice(8)));\n    return existsSync(file) ? [200, readFileSync(file, 'utf8')] : [404, { error: 'not found' }];\n  }\n  if (route === 'GET /products')` },
+    ],
+  },
+  {
     branch: 'uk-remote-shipping',
     title: 'Charge more to ship to remote UK areas',
     says: 'Adds a surcharge for the Highlands and islands, based on the postcode.',

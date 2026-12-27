@@ -15,7 +15,7 @@ const find = (id: string): Project => { const p = projects.find((p) => p.id === 
 
 const types: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.woff': 'font/woff', '.svg': 'image/svg+xml' };
 const watchers = new Map<ServerResponse, Project>();
-const names = projects.map(({ id, name }) => ({ id, name }));
+const names = projects.map(({ id, name, github }) => ({ id, name, ...(github && { github }) }));
 const state = (p: Project) => `data: ${JSON.stringify({ ...p.engine.snapshot(), traffic: p.traffic.on, project: p.id, projects: names, isolation })}\n\n`;
 const push = () => { for (const [w, p] of watchers) w.write(state(p)); };
 let soon: NodeJS.Timeout | undefined;
@@ -30,10 +30,9 @@ async function body(req: IncomingMessage): Promise<Record<string, unknown>> {
 const envName = (v: unknown): EnvName => { if (v === 'staging' || v === 'prod') return v; throw new Refused('Unknown environment.'); };
 
 async function act({ engine, traffic }: Project, path: string, b: Record<string, unknown>) {
-  const [, what, id = '', verb] = /^\/(change|undo|traffic|setting|request)(?:\/([^/]+)\/(\w+))?$/.exec(path) ?? [];
+  const [, what, id = '', verb] = /^\/(change|undo|traffic|setting)(?:\/([^/]+)\/(\w+))?$/.exec(path) ?? [];
   const name = decodeURIComponent(id);
   if (what === 'undo') return engine.undo();
-  if (what === 'request') return engine.request(String(b.text ?? ''));
   if (what === 'traffic') return traffic.set(b.on === true);
   if (what === 'setting') return engine.setSetting(envName(b.env), String(b.key), String(b.value ?? ''));
   if (what !== 'change') throw new Refused('Unknown action.');
@@ -43,6 +42,7 @@ async function act({ engine, traffic }: Project, path: string, b: Record<string,
   if (verb === 'try') return b.on === false ? engine.stopTrial(name) : engine.tryOut(name);
   if (verb === 'ask') return engine.ask(name, String(b.question ?? ''));
   if (verb === 'harder') return engine.harder(name);
+  if (verb === 'review') return engine.reviewAgain(name);
   if (verb === 'fix') return engine.fix(name, String(b.note ?? ''));
   if (verb === 'back') return engine.sendBack(name, String(b.note ?? ''));
   throw new Refused('Unknown action.');
@@ -57,9 +57,9 @@ const server = createServer(async (req, res) => {
     if (req.method === 'POST') {
       if (req.headers['x-verbier'] !== '1') return json(403, { error: 'Not allowed.' });
       const [, id, rest] = /^\/api\/([^/]+)(\/.+)$/.exec(path) ?? [];
-      const made = await act(find(id), rest ?? '', await body(req));
+      await act(find(id), rest ?? '', await body(req));
       push();
-      return json(200, { ok: true, ...(typeof made === 'string' && { id: made }) });
+      return json(200, { ok: true });
     }
     const [, id, rest = ''] = /^\/api\/([^/]+)(\/.+)$/.exec(path) ?? [];
     if (rest === '/live') {
@@ -68,8 +68,9 @@ const server = createServer(async (req, res) => {
       watchers.set(res, project);
       return void res.once('close', () => watchers.delete(res));
     }
-    const [, change, what, n] = /^\/change\/([^/]+)\/(code|page)(?:\/(\d+))?$/.exec(rest) ?? [];
+    const [, change, what, n] = /^\/change\/([^/]+)\/(code|page|brief)(?:\/(\d+))?$/.exec(rest) ?? [];
     if (what === 'code') return json(200, { code: await find(id).engine.code(decodeURIComponent(change)) });
+    if (what === 'brief') return json(200, { brief: find(id).engine.brief(decodeURIComponent(change)) });
     if (what === 'page') return json(200, Object.fromEntries((['before', 'after'] as const).map((side) => [side, find(id).engine.page(decodeURIComponent(change), Number(n), side) ?? ''])));
     const file = join(web, normalize(path === '/' ? '/index.html' : path));
     if (!file.startsWith(web) || !existsSync(file) || !extname(file)) return void res.writeHead(404).end('Not found');

@@ -53,7 +53,7 @@ main { max-width: 1128px; margin: 0 auto; padding: 28px 24px 64px; }
 main > section { margin-top: 28px; } main > .row { margin-top: 12px; }
 .wait { padding: 24px; }
 
-.list { margin-top: 20px; min-width: 980px; } .list td:first-child { min-width: 220px; } .list td:nth-child(3) { min-width: 240px; } .list td:not(:first-child, :nth-child(3)) { white-space: nowrap; }
+.list { margin-top: 20px; min-width: 980px; } .list td:first-child { min-width: 220px; } .list td:nth-child(4) { min-width: 240px; } .list td:not(:first-child, :nth-child(4)) { white-space: nowrap; }
 .list a { display: block; font-weight: 500; text-decoration: none; color: var(--ink); } .list a:hover { color: var(--accent); text-decoration: underline; }
 .list code { color: var(--soft); }
 .group th { padding-top: 20px; font-weight: 600; }
@@ -109,8 +109,8 @@ main > .action { display: grid; gap: 14px; margin-top: 16px; padding: 16px 18px;
 pre.plain { padding: 0; margin: 0; background: none; }
 @media (max-width: 640px) { .stages.three { grid-template-columns: 1fr; } .stages.three li + li { border-left: 0; } }
 
-.request { margin-top: 14px; padding: 16px 18px; background: var(--ground); border-radius: 3px; } .request label { display: block; margin-bottom: 6px; font-weight: 600; } .request .row { margin-top: 10px; }
-.request + p { margin-top: 20px; } .pending { margin-top: 16px; } h1 + .says { margin-top: 6px; } .says + .says { margin-top: 6px; }
+.minor { margin: 12px 0; } button.link { padding: 0; border: 0; background: none; color: var(--accent, inherit); text-decoration: underline; }
+.pending { margin-top: 16px; } h1 + .says { margin-top: 6px; } .says + .says { margin-top: 6px; }
 button.danger { border-color: var(--bad); color: var(--bad); }
 .answers { margin-top: 6px; } .answers th { width: 250px; } .answers td:nth-child(2) { width: 120px; }
 .sent { display: flex; flex-wrap: wrap; gap: 0 14px; margin-top: 8px; }
@@ -127,4 +127,4 @@ section > .row, section > form { margin-top: 8px; } section > form + p { margin-
   .answers tr { display: grid; grid-template-columns: 1fr auto; padding: 8px 0; border-bottom: 1px solid var(--line); } .answers th, .answers td, .answers td:nth-child(2) { width: auto; padding: 0 8px 0 0; border: 0; } .answers td:last-child { grid-column: 1 / -1; }
 }
 .row:empty { display: none; }
-.notice { padding: 8px 24px; background: var(--ground); border-bottom: 1px solid var(--line); } .request h2 { margin: 0; }
+.notice { padding: 8px 24px; background: var(--ground); border-bottom: 1px solid var(--line); }
