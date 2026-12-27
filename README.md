@@ -78,11 +78,11 @@ Three open source releases that shipped with bugs users later reported. Each was
 
 | Release | Ordinary requests | With “Test it harder” |
 |---|---|---|
-| [serve-handler 6.0.3](https://github.com/pantalldev/verbier-serve-handler), 1 bug | Missed | **Caught** |
+| [serve-handler 6.0.3](https://github.com/pantalldev/verbier-serve-handler), 1 bug | Missed | **Caught**, for a person to decide on |
 | [json-server 0.9.0](https://github.com/pantalldev/verbier-json-server), 3 bugs | Caught 1 | Caught 2, and the third once the second was out of the way |
 | [Prism 4.6.0](https://github.com/pantalldev/verbier-prism), 1 bug | Missed | Missed |
 
-Only the serve-handler result is a fair test of “Test it harder”. Its bug was picked after Claude's instructions were fixed. Those instructions were written knowing what had been missed in the other two. One fair test isn't a catch rate.
+Only the serve-handler result is a fair test of “Test it harder”. Its bug was picked after Claude's instructions were fixed. Those instructions were written knowing what had been missed in the other two. One fair test isn't a catch rate. That first run also described the bug badly and blocked the release for partly the wrong reason. The report was fixed afterwards, and now shows it plainly without blocking.
 
 So a comparison is only as good as the requests it replays. A clean result means nothing you replayed changed. It doesn’t mean there is no bug.
 
