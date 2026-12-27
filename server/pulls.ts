@@ -1,5 +1,6 @@
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
+import { MARK } from './comment.ts';
 import { git } from './git.ts';
 
 const run = promisify(execFile);
@@ -20,4 +21,21 @@ export async function openPulls(repo: string, name: string): Promise<Pull[]> {
   // GitHub can list a push a moment before its code can be fetched. Those are picked up next time.
   const here = await Promise.all(pulls.map((p) => git(repo, ['rev-parse', `refs/pulls/${p.number}`]).then((sha) => sha === p.head, () => false)));
   return pulls.filter((_, i) => here[i]);
+}
+
+const api = (args: string[], body?: string) => new Promise<string>((resolve, reject) => {
+  const child = spawn('gh', ['api', ...args, ...(body === undefined ? [] : ['--input', '-'])], { timeout: 30_000 });
+  let out = '', err = '';
+  child.stdout.on('data', (d) => (out += d)); child.stderr.on('data', (d) => (err += d));
+  child.once('error', reject);
+  child.once('close', (code) => (code === 0 ? resolve(out) : reject(new Error(err.trim().split('\n')[0] || 'GitHub refused it.'))));
+  child.stdin.on('error', () => {}); child.stdin.end(body);
+});
+
+/** Keeps one comment on a pull request. Only ever edits one this login wrote. */
+export async function postComment(name: string, number: number, text: string): Promise<void> {
+  const me = (await api(['user', '--jq', '.login'])).trim();
+  const listed = await api([`repos/${name}/issues/${number}/comments?per_page=100`, '--paginate', '--jq', '.[] | {id, by: .user.login, body} | @json']);
+  const mine = listed.split('\n').filter(Boolean).map((l) => JSON.parse(l)).find((c) => c.by === me && c.body.startsWith(MARK));
+  await api(mine ? ['-X', 'PATCH', `repos/${name}/issues/comments/${mine.id}`] : ['-X', 'POST', `repos/${name}/issues/${number}/comments`], JSON.stringify({ body: text }));
 }

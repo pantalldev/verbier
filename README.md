@@ -30,6 +30,8 @@ npm run reset    # start the demo again (stop Verbier first)
 npm run add -- https://github.com/me/my-app   # follow its pull requests (needs the gh command, signed in)
 ```
 
+To have results posted on the pull requests too, add `"comments": true` to the project in `.data/projects.json` and restart. Each one gets a single comment, updated on every push, from your GitHub account. It leaves out reasons people typed, raw replies and test output.
+
 ## What Verbier does with a change
 
 1. **Dev.** The pull request is combined with what is live, packaged once, and has to pass its own tests.

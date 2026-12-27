@@ -4,12 +4,14 @@ import { fileURLToPath } from 'node:url';
 import type { AppConfig } from './build.ts';
 import { Engine, type Options } from './engine.ts';
 import { git } from './git.ts';
-import { openPulls, slug } from './pulls.ts';
+import { openPulls, postComment, slug } from './pulls.ts';
 import { demoSettings, seed, type Recorded } from './seed.ts';
 import { Traffic } from './traffic.ts';
 
 export const home = process.env.VERBIER_DATA ?? fileURLToPath(new URL('../.data', import.meta.url));
-type Entry = { id: string; name: string; guide: string | null };
+type Entry = { id: string; name: string; guide: string | null;
+  /** Post results on its pull requests, from the GitHub login on this computer. */
+  comments?: true };
 export type Project = { id: string; name: string; engine: Engine; traffic: Traffic; github: string | null };
 
 const list = join(home, 'projects.json');
@@ -40,7 +42,7 @@ export async function openAll(port: number, traffic: boolean): Promise<Project[]
     const recording = read<Recorded[]>('recording.json');
     const github = slug(await git(repo, ['remote', 'get-url', 'origin']).catch(() => ''));
     const engine = new Engine({
-      ...(github && { pulls: () => openPulls(repo, github) }),
+      ...(github && { pulls: () => openPulls(repo, github), ...(p.comments && { post: (n: number, text: string) => postComment(github, n, text) }) }),
       data: join(home, p.id), repo, main: await git(repo, ['symbolic-ref', '--short', 'HEAD']), follow: p.id !== 'corner-shop',
       config: read<AppConfig>('verbier.json'), recording, settings: p.settings, ports: { staging: port + 20 + i, prod: port + 30 + i },
     });

@@ -84,3 +84,20 @@ test('code from strangers and drafts is never picked up', () => {
   const pr = (number: number, more: object) => ({ number, headRefOid: 'x', author: { login: 'a' }, title: 't', body: 'Why.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)', url: 'u', headRefName: 'b', isDraft: false, isCrossRepository: false, ...more });
   assert.deepEqual(wanted(JSON.stringify([pr(1, {}), pr(2, { isCrossRepository: true }), pr(3, { isDraft: true }), pr(4, { isCrossRepository: undefined })])).map((p) => [p.number, p.says]), [[1, 'Why.']]);
 });
+
+test('a pull request gets one comment, updated only when something changed, with nothing private in it', async (t) => {
+  const posts: [number, string][] = []; let open: Pull[] = [];
+  const { engine, repo } = await setup(t, sample('product-photos'), 20, undefined, undefined, undefined, { pulls: async () => open, reviewer: async () => says(finding({ harm: 'Ask @someone <img src=x> | about it.' })), post: async (n, text) => { posts.push([n, text]); } });
+  open = [{ number: 9, head: await git(repo, ['rev-parse', 'product-photos']), author: 'a', title: 'Photos', says: '', url: 'https://github.com/a/b/pull/9', branch: 'product-photos' }];
+  await engine.scan(); await engine.settled();
+  await engine.tell(); await engine.tell();
+  assert.equal(posts.length, 1);
+  const [n, text] = posts[0];
+  assert.equal(n, 9);
+  assert.match(text, /^<!-- verbier -->\n### Verbier: Needs fixing[\s\S]*private files[\s\S]*Confirmed by running it[\s\S]*all the same/);
+  assert.doesNotMatch(text, /@someone|<img|export function saveOrder/, 'no tagging, no markup, no raw replies');
+  engine.decide('pr-9', engine.change('pr-9').review!.findings[0].key, 'expected', 'My private reason');
+  await engine.tell();
+  assert.match(posts[1][1], /Ready for staging[\s\S]*Accepted/);
+  assert.doesNotMatch(posts[1][1], /My private reason/);
+});

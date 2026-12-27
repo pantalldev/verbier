@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { build, type AppConfig, type Build } from './build.ts';
 import { affected, compare, replay, volatile, type Difference } from './compare.ts';
+import { comment, settled } from './comment.ts';
 import { untestedLines } from './coverage.ts';
 import { runClaude } from './claude.ts';
 import { claude, fixBranch, type Fixer } from './fix.ts';
@@ -30,6 +31,8 @@ export type Options = {
   follow?: boolean;
   /** Lists the open pull requests. When set, those are the changes, and branches are ignored. */
   pulls?: () => Promise<Pull[]>;
+  /** Puts the result on the pull request. Off unless the project asks for it. */
+  post?: (pull: number, text: string) => Promise<void>;
   config?: AppConfig; recording?: Recorded[]; settings?: Record<EnvName, Record<string, string>>;
   ports?: { staging: number; prod: number }; tickMs?: number; minRequests?: number; fixer?: Fixer; asker?: Asker; aimer?: Reader; reviewer?: Reader; trialMs?: number;
 };
@@ -234,6 +237,7 @@ export class Engine extends EventEmitter {
     // Being offline is no reason not to start. The next look will find what is new.
     await this.scan().catch((err: Error) => { if (!this.#opts.pulls) throw err; this.#log('bad', 'GitHub could not be reached, so new pull requests aren’t here yet.'); console.error(err.message); });
     const every = (ms: number, job: () => Promise<unknown>) => this.#timers.push(setInterval(() => void job().catch((e) => console.error(e)), ms));
+    if (this.#opts.post) { let telling = false; every(5000, async () => { if (telling) return; telling = true; try { await this.tell(); } finally { telling = false; } }); }
     let looking = false;
     every(this.#opts.pulls ? 30_000 : 2000, async () => { if (looking) return; looking = true; try { await this.scan(); } finally { looking = false; } });
     // Without force: a branch Claude has fixed here is never overwritten.
@@ -299,6 +303,23 @@ export class Engine extends EventEmitter {
       });
       this.#log('plain', known ? `New version of “${title}” submitted.` : next.pull ? `Pull request #${next.pull.number} opened: “${title}”.` : `“${title}” submitted.`, id);
       this.recheck(id);
+    }
+  }
+
+  /** Tells each pull request where it stands, whenever that has changed. */
+  async tell() {
+    for (const c of this.#store.all<Change>('change:')) {
+      if (!this.#opts.post || this.#closing || !settled(c)) continue;
+      const text = comment(c, this.blockers(c)), last = this.#store.get<{ text: string; tried: number; failed?: true }>(`told:${c.id}`);
+      if (last?.text === text && (!last.failed || Date.now() - last.tried < 5 * 60_000)) continue;
+      try {
+        await this.#opts.post(c.pull!.number, text);
+        this.#store.put(`told:${c.id}`, { text, tried: Date.now() });
+        this.#log('plain', `Result posted on pull request #${c.pull!.number}.`, c.id);
+      } catch (err) {
+        this.#store.put(`told:${c.id}`, { text, tried: Date.now(), failed: true });
+        this.#log('bad', `The result could not be posted on pull request #${c.pull!.number}: ${(err as Error).message}`, c.id);
+      }
     }
   }
 
