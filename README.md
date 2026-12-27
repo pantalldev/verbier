@@ -74,7 +74,7 @@ The problems were planted to show each check working, so this table is a demonst
 
 ## Tested on real bugs
 
-**[Ten real bugs](https://github.com/pantalldev/verbier-real-bugs), picked by rules published beforehand: ordinary requests caught 5, and adding “Test it harder” caught 6.** They shipped in releases of Express, Hono, Koa's router and other Node web libraries. Of the four missed, one was a response header, which Verbier doesn't compare, one needed cookies, which it doesn't keep, and one it noticed but failed to describe. For the last, it blocked the release without showing what the user had complained about.
+**[Ten real bugs](https://github.com/pantalldev/verbier-real-bugs), picked by rules published beforehand: ordinary requests caught 5, and adding “Test it harder” caught 6.** They shipped in releases of Express, Hono, Koa's router and other Node web libraries. The four misses showed that Verbier didn't compare headers, didn't keep cookies, and couldn't describe a change from one successful status to another. All three are fixed, and a repeat with the same requests shows all four bugs. That checks the fixes and isn't a new score, since they were written knowing the bugs.
 
 Before that, three single releases:
 
