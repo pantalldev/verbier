@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { blockers } from '../server/gates.ts';
 import { aim } from '../server/suggest.ts';
 import { sample, setup } from './help.ts';
 
@@ -39,4 +40,17 @@ test('a very long change is cut, and says so', async () => {
   let brief = '';
   await aim('.', 'x'.repeat(200_000), [], { read: async (_f, b) => { brief = b; return JSON.stringify([quote({}, 'x')]); } });
   assert.ok(brief.length < 160_000 && brief.includes('The rest is cut'));
+});
+
+test('edges are tested by themselves after the review, once for each version, and nothing is released meanwhile', async (t) => {
+  let asked = 0;
+  const { engine } = await setup(t, sample('uk-remote-shipping'), 20, undefined, undefined, async () => { asked++; return JSON.stringify([quote({ country: 'GB' }, 'A UK order without a postcode')]); }, { edges: true });
+  await engine.settled();
+  const c = engine.change('uk-remote-shipping');
+  assert.deepEqual([c.status, c.aiming, c.report!.aimed, c.report!.differences.some((d) => d.broke), asked], ['ready', undefined, 1, true, 1]);
+  engine.recheck(c.id);
+  await engine.settled();
+  assert.equal(asked, 1, 'the same code isn’t read twice');
+  const settings = { staging: [], prod: [] }, stops = (aiming: boolean) => blockers({ ...c, aiming }, settings, undefined).some((b) => b.kind === 'edges' && b.gate === 'prod');
+  assert.deepEqual([stops(true), stops(false)], [true, false]);
 });

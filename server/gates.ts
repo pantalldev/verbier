@@ -21,6 +21,7 @@ export function blockers(c: Change, settings: Record<EnvName, string[]>, onStagi
   const found = c.review?.findings ?? [];
   if (c.review?.state === 'failed' && c.decisions['review:skip']?.verdict !== 'expected') out.push({ gate: 'prod', kind: 'review', text: 'The code review didn’t finish. Run it again.' });
   else if (!c.review || c.review.state === 'running') out.push({ gate: 'prod', kind: 'review', text: 'The code review isn’t finished.' });
+  if (c.aiming) out.push({ gate: 'prod', kind: 'edges', text: 'Claude is still writing tests for what it changes.' });
   const risky = found.filter((f) => weighty(f) && !c.decisions[f.key]);
   if (risky.length) out.push({ gate: 'prod', kind: 'finding', text: `The code review found ${risky.length === 1 ? 'a serious problem that needs' : `${risky.length} serious problems that need`} a decision.` });
   const wrong = [...r.differences, ...found].filter((d) => c.decisions[d.key]?.verdict === 'wrong').length;

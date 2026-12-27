@@ -141,3 +141,13 @@ test('two readings are joined, and a third drops what doesn’t hold unless the 
   broken = true;
   assert.equal((await review(here, 'the diff', 'x', ask)).findings.length, 5, 'no clear answer changes nothing');
 });
+
+test('an unreadable answer is asked for once more, and only once', async () => {
+  const here = fileURLToPath(new URL('../sample/shop', import.meta.url));
+  let asked = 0, good = 2;
+  const ask = async () => (++asked > good ? says() : '{"looked": {"data": "it says "no""}');
+  assert.deepEqual((await review(here, 'the diff', 'x', ask)).findings, []);
+  assert.equal(asked, 4);
+  asked = 0; good = 99;
+  await assert.rejects(review(here, 'the diff', 'x', ask), /readable/);
+});

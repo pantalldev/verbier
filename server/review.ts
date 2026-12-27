@@ -54,11 +54,14 @@ function trapOf(v: any): Trap | undefined {
   return { requests, ...(status && { status }), ...(contains && { contains }) };
 }
 
+/** Claude answered, but not in a form that can be used. */
+class Unreadable extends Error {}
+
 /** Keeps only findings that quote code that is really there. */
 export function read(answer: string, folder: string): Pick<Review, 'findings' | 'looked'> {
   let said: any;
-  try { said = JSON.parse(answer.slice(answer.indexOf('{'), answer.lastIndexOf('}') + 1)); } catch { throw new Error('Claude’s review wasn’t readable.'); }
-  if (!Array.isArray(said?.findings)) throw new Error('Claude’s review wasn’t readable.');
+  try { said = JSON.parse(answer.slice(answer.indexOf('{'), answer.lastIndexOf('}') + 1)); } catch { throw new Unreadable('Claude’s review wasn’t readable.'); }
+  if (!Array.isArray(said?.findings)) throw new Unreadable('Claude’s review wasn’t readable.');
   const root = realpathSync(folder), findings: Finding[] = [];
   for (const f of said.findings) {
     const [title, harm, fix, code, file] = [text(f?.title, 160), text(f?.harm, 500), text(f?.fix, 500), text(f?.code, 400), text(f?.file, 300)];
@@ -72,7 +75,7 @@ export function read(answer: string, folder: string): Pick<Review, 'findings' | 
     findings.push({ key, area: f.area, serious: f.serious === true, title, harm, fix, file, line: at + 1, code: lines[at].trim().slice(0, 300), ...(trap && { trap }), proof: 'read' });
     if (findings.length === 15) break;
   }
-  if (said.findings.length && !findings.length) throw new Error('Claude’s review didn’t point at code that exists.');
+  if (said.findings.length && !findings.length) throw new Unreadable('Claude’s review didn’t point at code that exists.');
   const looked = Object.fromEntries(AREAS.flatMap((a) => { const t = text(said.looked?.[a], 300); return t ? [[a, t]] : []; }));
   return { findings, looked };
 }
@@ -153,7 +156,11 @@ Reply with only this JSON object: {"checked": [{"n": 1, "holds": true, "serious"
 
 /** Two readings that look for different things, and a third that doubts what they found. */
 export async function review(folder: string, diff: string, says: string, ask: Reader): Promise<Pick<Review, 'findings' | 'looked'>> {
-  const [areas, cases] = await Promise.all([BY_AREA, BY_CASE].map(async (how) => read(await ask(folder, task(diff, says, how)), folder)));
+  const [areas, cases] = await Promise.all([BY_AREA, BY_CASE].map(async (how) => {
+    const brief = task(diff, says, how);
+    // Now and then an answer isn't valid JSON. Asking once more nearly always settles it.
+    try { return read(await ask(folder, brief), folder); } catch (err) { if (!(err instanceof Unreadable)) throw err; return read(await ask(folder, brief), folder); }
+  }));
   const all = [...areas.findings, ...cases.findings.filter((f) => !areas.findings.some((x) => x.key === f.key))];
   return { findings: await doubt(folder, diff, all, ask), looked: areas.looked };
 }

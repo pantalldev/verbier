@@ -41,6 +41,8 @@ export type Options = {
   post?: (pull: number, text: string) => Promise<void>;
   config?: AppConfig; recording?: Recorded[]; settings?: Record<EnvName, Record<string, string>>;
   ports?: { staging: number; prod: number }; tickMs?: number; minRequests?: number; fixer?: Fixer; asker?: Asker; aimer?: Reader; reviewer?: Reader; trialMs?: number;
+  /** Have Claude write requests for every change by itself, once for each version of its code. */
+  edges?: boolean;
 };
 
 /** Answers a question about a change by reading its code. */
@@ -569,6 +571,7 @@ export class Engine extends EventEmitter {
       // It was checked again meanwhile, so what was just read may be out of date.
       const now = this.#store.get<Change>(`change:${id}`);
       if (!this.#closing && now?.status === 'ready' && now.report?.sha !== r.sha) this.#review(id);
+      else if (!this.#closing) this.#edges(id);
     });
     if (!c.review || c.review.state === 'failed') this.#update(id, (x) => { x.review = { state: 'running', findings: [], looked: {}, of: '' }; });
     this.#fixes.set(`review ${id}`, job);
@@ -641,6 +644,14 @@ export class Engine extends EventEmitter {
       })
       .finally(() => this.#fixes.delete(id));
     this.#fixes.set(id, done);
+  }
+
+  /** Goes on to the edges by itself after a review. If that fails it isn't repeated: the button is still there. */
+  #edges(id: string) {
+    const c = this.#store.get<Change>(`change:${id}`), of = c?.review?.state === 'done' && !c.review.skipped ? c.review.of : null;
+    if (!this.#opts.edges || !of || c!.status !== 'ready' || c!.aiming || c!.pull?.closed || this.#store.get(`edges:${id}`) === of) return;
+    this.#store.put(`edges:${id}`, of);
+    this.harder(id);
   }
 
   /** Has Claude read the change and write requests aimed at its edges, then checks it again with them. */

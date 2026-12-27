@@ -46,7 +46,7 @@ async function openOne(p: Entry & Partial<Options>, i: number, port: number, tra
   const engine: Engine = new Engine({
     ...(releases && { released: { settings: () => { const at = releases.view()?.envs; return at ? { staging: at.staging.settings, prod: at.production.settings } : null; } } }),
     ...(github && { mergedAs: (n: number) => mergedAs(github, n), pulls: () => openPulls(repo, github), ...(p.comments && { post: (n: number, text: string) => postComment(github, n, text) }) }),
-    data: join(home, p.id), repo, main, follow: p.id !== 'corner-shop',
+    data: join(home, p.id), repo, main, follow: p.id !== 'corner-shop', edges: !!github,
     config: read<AppConfig>('verbier.json'), recording, settings: p.settings, ports: { staging: port + 20 + i, prod: port + 30 + i },
   });
   await engine.open();

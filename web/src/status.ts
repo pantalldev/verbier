@@ -50,6 +50,7 @@ export function standing(c: Item, state: State): Standing {
   if (has('setting')) return of('action', 'Missing a setting', 'It needs a value that only your team has, such as a partner’s key.', 'setting');
   if (has('decide')) { const n = undecided(c); return of('action', 'Needs your review', `${n === 1 ? 'One thing behaves' : `${n} things behave`} differently from today. Say whether ${n === 1 ? 'it is' : 'each one is'} what you want.`, 'review'); }
   if (has('review')) return c.review?.state === 'failed' ? of('action', 'Not reviewed', 'The code review didn’t finish. Run it again, or say why it can go without one.', 'review') : of('running', 'Being reviewed', 'It passed the other checks. Claude is reading the code for problems they can’t see.');
+  if (has('edges')) return of('running', 'Being tested harder', 'Nothing is wrong so far. Claude is writing requests aimed at what this change touches, and it will be checked again with them.');
   if (state.releases) return of('action', 'Ready to merge', 'It passed every check. Merging builds it and puts it on dev by itself. Staging and production wait for you.', 'merge');
   return c.report && staging.live.sha === c.report.sha
     ? of('action', 'Ready to release', 'It is on staging, where only your team can see it. Releasing starts with 5% of customers.', 'release')

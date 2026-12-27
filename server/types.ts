@@ -42,7 +42,7 @@ export type Answer = { question: string; answer: string | null; failed?: boolean
 export type Trial = { before: number; after: number; until: number };
 
 /** Something standing between a change and an environment. */
-export type Blocker = { gate: EnvName; kind: 'failed' | 'decide' | 'wrong' | 'setting' | 'undo' | 'staging' | 'undone' | 'sent_back' | 'review' | 'finding'; text: string; settings?: string[] };
+export type Blocker = { gate: EnvName; kind: 'failed' | 'decide' | 'wrong' | 'setting' | 'undo' | 'staging' | 'undone' | 'sent_back' | 'review' | 'edges' | 'finding'; text: string; settings?: string[] };
 
 export type Release = { sha: string; digest: string; changeId: string | null; title: string };
 export type EnvState = { live: Release; history: Release[]; rollout: null | (Release & { percent: number }) };
