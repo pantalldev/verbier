@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { appendFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { parseArgs, promisify } from 'node:util';
 import type { AppConfig } from './build.ts';
@@ -10,10 +10,10 @@ import type { Recorded } from './seed.ts';
 const run = promisify(execFile);
 const docker = async (...args: string[]) => (await run('docker', args, { maxBuffer: 1 << 26 })).stdout.trim();
 
-export type Verdict = { replayed: number; suggested: number; unsteady: number; differences: (Difference & { suggested: boolean })[]; missing: string[]; undo: { safe: boolean; note: string }; blocked: string[] };
+export type Verdict = { replayed: number; suggested: number; aimed: number; unsteady: number; differences: (Difference & { suggested: boolean })[]; missing: string[]; undo: { safe: boolean; note: string }; blocked: string[] };
 
 /** Compares two container images by sending both the same requests. Needs Linux, where containers can be reached directly. */
-export async function inspect(live: string, next: string, provided: string[]): Promise<Verdict> {
+export async function inspect(live: string, next: string, provided: string[], aimed: Recorded[] = []): Promise<Verdict> {
   const id = `verbier-${randomBytes(4).toString('hex')}`;
   const containers: string[] = [], volumes = [`${id}-live`, `${id}-next`, `${id}-again`];
   const read = async <T>(image: string, file: string): Promise<T> => JSON.parse(await docker('run', '--rm', '--network', 'none', '--entrypoint', 'cat', image, file));
@@ -37,7 +37,7 @@ export async function inspect(live: string, next: string, provided: string[]): P
     // The rules and requests come from the live image, so a change can't rewrite its own exam.
     const [rules, recorded, extra, wants] = await Promise.all([read<AppConfig>(live, 'verbier.json'), read<Recorded[]>(live, 'verbier/recording.json'),
       read<Recorded[]>(live, 'verbier/suggested.json').catch((err): Recorded[] => { if (/No such file/.test(String(err))) return []; throw err; }), read<AppConfig>(next, 'verbier.json')]);
-    const requests = [...recorded, ...extra];
+    const requests = [...recorded, ...extra, ...aimed];
     const settings = [...new Set([...rules.settings, ...wants.settings])];
     const [a, b] = await Promise.all([launch(live, volumes[0], settings, rules.health), launch(next, volumes[1], settings, wants.health)]);
     const [was, now] = await Promise.all([replay(a.base, requests), replay(b.base, requests)]);
@@ -67,7 +67,7 @@ export async function inspect(live: string, next: string, provided: string[]): P
       ...(undo.safe ? [] : [`No safe rollback. ${undo.note}`]),
       ...differences.filter((d) => d.serious).map((d) => `Critical difference: ${d.title}${d.when ? ` when ${d.when}` : ''}.`),
     ];
-    return { replayed: requests.length - unsteady.size, suggested: steady(requests).filter((r) => extra.includes(r)).length, unsteady: unsteady.size, differences, missing, undo, blocked };
+    return { replayed: requests.length - unsteady.size, suggested: steady(requests).filter((r) => extra.includes(r)).length, aimed: steady(requests).filter((r) => aimed.includes(r)).length, unsteady: unsteady.size, differences, missing, undo, blocked };
   } finally {
     if (containers.length) await docker('rm', '-f', ...containers).catch(() => {});
     await docker('volume', 'rm', '-f', ...volumes).catch(() => {});
@@ -85,6 +85,7 @@ export function markdown(live: string, next: string, v: Verdict): string {
     '| | |', '|---|---|', `| Current image | \`${live}\` |`, `| New image | \`${next}\` |`,
     `| Requests replayed | ${v.replayed}: ${v.replayed - changed} identical, ${changed} different |`,
     ...(v.suggested ? [`| Suggested by Claude | ${v.suggested} of those requests |`] : []),
+    ...(v.aimed ? [`| Written for this change by Claude | ${v.aimed} of those requests |`] : []),
     ...(v.unsteady ? [`| Left out | ${v.unsteady} requests whose replies vary on the current image |`] : []),
     `| Rollback | ${v.undo.safe ? 'Safe' : 'Unsafe'}. ${v.undo.note} |`, `| Settings | ${v.missing.length ? `Missing: ${v.missing.join(', ')}` : 'Complete'} |`, '',
     ...v.differences.flatMap((d) => [
@@ -96,9 +97,9 @@ export function markdown(live: string, next: string, v: Verdict): string {
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const { values } = parseArgs({ options: { live: { type: 'string' }, next: { type: 'string' }, settings: { type: 'string', default: '' }, against: { type: 'string', default: 'production' }, json: { type: 'string' } } });
-  if (!values.live || !values.next) throw new Error('Usage: npm run images -- --live <image> --next <image> [--settings A,B] [--against <environment>] [--json <file>]');
-  const verdict = await inspect(values.live, values.next, values.settings.split(',').filter(Boolean));
+  const { values } = parseArgs({ options: { live: { type: 'string' }, next: { type: 'string' }, settings: { type: 'string', default: '' }, against: { type: 'string', default: 'production' }, json: { type: 'string' }, aimed: { type: 'string' } } });
+  if (!values.live || !values.next) throw new Error('Usage: npm run images -- --live <image> --next <image> [--settings A,B] [--aimed <requests file>] [--against <environment>] [--json <file>]');
+  const verdict = await inspect(values.live, values.next, values.settings.split(',').filter(Boolean), values.aimed ? JSON.parse(readFileSync(values.aimed, 'utf8')) : []);
   const text = markdown(values.live, values.next, verdict);
   console.log(text);
   if (values.json) writeFileSync(values.json, JSON.stringify({ against: values.against, live: values.live, next: values.next, ...verdict }));

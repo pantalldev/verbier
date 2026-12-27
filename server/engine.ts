@@ -13,10 +13,11 @@ import { Router } from './router.ts';
 import { runTests, start, stopLeftover, type Running } from './runner.ts';
 import type { Recorded } from './seed.ts';
 import { Store } from './store.ts';
+import { aim, aimer, type Reader, type Suggested } from './suggest.ts';
 import type { Answer, Blocker, Change, Decision, EnvName, EnvState, Event, Lesson, Release, Report, Risk, Step, Trial } from './types.ts';
 
 /** Raise this whenever the shape of a report changes. */
-const FORMAT = 10;
+const FORMAT = 11;
 
 export type Options = {
   data: string; repo: string;
@@ -25,7 +26,7 @@ export type Options = {
   /** Keep picking up new branches from where the project was copied. */
   follow?: boolean;
   config?: AppConfig; recording?: Recorded[]; settings?: Record<EnvName, Record<string, string>>;
-  ports?: { staging: number; prod: number }; tickMs?: number; minRequests?: number; fixer?: Fixer; asker?: Asker; trialMs?: number;
+  ports?: { staging: number; prod: number }; tickMs?: number; minRequests?: number; fixer?: Fixer; asker?: Asker; aimer?: Reader; trialMs?: number;
 };
 
 /** Answers a question about a change by reading its code. */
@@ -118,6 +119,8 @@ export class Engine extends EventEmitter {
   }
 
   answers(id: string): Answer[] { return this.#store.get<Answer[]>(`answers:${id}`) ?? []; }
+  /** Requests Claude wrote for this change. They stay with it through every later version. */
+  aimed(id: string): Suggested[] { return this.#store.get<Suggested[]>(`aimed:${id}`) ?? []; }
   lessons(): Lesson[] { return this.#store.get<Lesson[]>('lessons') ?? []; }
   /** One saved page, before or after a change. */
   page(id: string, n: number, side: 'before' | 'after'): string | undefined {
@@ -211,6 +214,7 @@ export class Engine extends EventEmitter {
     }
     this.routers.prod.onFailure = (r) => this.#learn(r);
     for (const c of this.#store.all<Change>('change:')) {
+      if (c.aiming) this.#update(c.id, (x) => { delete x.aiming; });
       if (c.status === 'fixing') this.#update(c.id, (x) => Object.assign(x, { status: 'sent_back', progress: null, note: this.#brief(x, '') }));
     }
     // Results saved by an older Verbier may be missing things this one shows, so they are worked out again.
@@ -325,7 +329,8 @@ export class Engine extends EventEmitter {
       // The rules and requests come from the live version, so a change can't rewrite its own exam.
       const recording: Recorded[] = this.#opts.recording ?? JSON.parse(readFileSync(join(before.dir, 'verbier/recording.json'), 'utf8'));
       const lessons = this.lessons();
-      const requests: Recorded[] = [...recording, ...lessons];
+      const aimed = this.aimed(id);
+      const requests: Recorded[] = [...recording, ...aimed, ...lessons];
       const settings = Object.fromEntries(after.config.settings.map((s) => [s, 'check']));
       const newData = join(work, 'after'), cover = join(newData, 'coverage');
       let pair: Running[];
@@ -338,14 +343,26 @@ export class Engine extends EventEmitter {
       } catch (err) { return fail(2, 'Would not start', `It would not start. ${(err as Error).message}`); }
       const [was, now] = await Promise.all(pair.map((a) => replay(a.port, requests)));
       await Promise.all(pair.map((a) => a.stop()));
-      const differences = compare(requests, was, now, before.config.ignore, before.config.money, before.config.ignoreText, recording.length);
-      this.#store.put(`pages:${id}`, Object.fromEntries(differences.filter((d) => d.page !== null).map((d) => [d.page, [was[d.page!].body, now[d.page!].body]])));
+      const rules = [before.config.ignore, before.config.money, before.config.ignoreText] as const;
+      // The recording is known to be steady. A request Claude wrote may get a new answer each time, which would prove nothing.
+      let steady = requests.map(() => true);
+      if (aimed.length) {
+        const third = await launch(before, join(work, 'again'), settings);
+        const again = await replay(third.port, requests);
+        await third.stop();
+        steady = requests.map((r, i) => !aimed.includes(r as Suggested) || !compare([r], [was[i]], [again[i]], ...rules).length);
+      }
+      const keep = <T>(xs: T[]) => xs.filter((_, i) => steady[i]);
+      const [asked, first, second] = [keep(requests), keep(was), keep(now)];
+      const differences = compare(asked, first, second, ...rules, asked.length - lessons.length)
+        .map((d) => (aimed.includes(d.example as Suggested) ? { ...d, aim: (d.example as Suggested).why } : d));
+      this.#store.put(`pages:${id}`, Object.fromEntries(differences.filter((d) => d.page !== null).map((d) => [d.page, [first[d.page!].body, second[d.page!].body]])));
       const { measured, changed, untested } = await untestedLines(repo, baseSha, sha, after.dir, cover);
       const affected = differences.reduce((n, d) => n + d.count, 0);
-      step(2, 'passed', affected ? `${affected} of ${requests.length} behave differently` : `All ${requests.length} identical`);
+      step(2, 'passed', affected ? `${affected} of ${asked.length} behave differently` : `All ${asked.length} identical`);
 
       step(3, 'running');
-      const undo = await this.#undoCheck(before, requests, newData, settings, launch);
+      const undo = await this.#undoCheck(before, requests, was, newData, settings, launch);
       step(3, undo.safe ? 'passed' : 'failed', undo.safe ? 'Yes' : 'No');
 
       const files = (await git(repo, ['diff', '--name-only', baseSha, sha])).split('\n').filter(Boolean);
@@ -356,7 +373,7 @@ export class Engine extends EventEmitter {
       const careful = files.filter((f) => touches(before.config.careful, f));
       const simpleOnly = files.length > 0 && files.every((f) => touches(before.config.simple, f)) && !differences.some((d) => d.broke);
       const report: Report = {
-        baseSha, sha, digest: after.digest, replayed: requests.length, same: requests.length - affected, differences,
+        baseSha, sha, digest: after.digest, replayed: asked.length, same: asked.length - affected, aimed: aimed.length - (requests.length - asked.length), unsteady: requests.length - asked.length, differences,
         measured, changedLines: changed, untested, lessons: lessons.length, settings: after.config.settings.filter((k) => !before.config.settings.includes(k)), undo, files, simpleOnly, careful, testsEdited,
       };
       const risk: Risk = !undo.safe ? 'irreversible' : careful.length || testsEdited.length || differences.some((d) => d.serious) ? 'high' : simpleOnly ? 'low' : 'medium';
@@ -376,12 +393,13 @@ export class Engine extends EventEmitter {
   }
 
   /** Runs the old version against data the new version has already changed. That is what an undo really does. */
-  async #undoCheck(before: Build, requests: Recorded[], data: string, settings: Record<string, string>, launch: (b: Build, data: string, e: Record<string, string>) => Promise<Running>) {
+  async #undoCheck(before: Build, requests: Recorded[], was: { status: number }[], data: string, settings: Record<string, string>, launch: (b: Build, data: string, e: Record<string, string>) => Promise<Running>) {
     try {
       const app = await launch(before, data, settings);
       const replies = await replay(app.port, requests);
       await app.stop();
-      const broken = replies.filter((r) => r.status >= 500 || r.status === 0).length;
+      const failed = (r: { status: number }) => r.status >= 500 || r.status === 0;
+      const broken = replies.filter((r, i) => failed(r) && !failed(was[i])).length; // what fails today anyway isn't the change's doing
       if (!broken) return { safe: true, note: 'The current version still works on data this one has touched.' };
       return { safe: false, note: `This can’t be rolled back. It changes the database in a way that breaks the version that’s live now: ${broken} of ${requests.length} requests would fail.` };
     } catch {
@@ -454,6 +472,9 @@ export class Engine extends EventEmitter {
     const done = fixBranch(this.#opts.repo, join(this.#opts.data, 'fixing', `${id.replace(/[^\w-]/g, '-')}-${c.head.slice(0, 12)}`), { branch: id, head: c.head, live: this.env('prod').live.sha, title: c.title, says: c.says }, brief, this.#opts.fixer ?? claude,
       (line) => { if (!this.#closing) this.#update(id, (c) => (c.progress = line)); }, this.#stop.signal, job)
       .then(async (said) => {
+        // Claude has just been at work on it, so go straight on to testing the edges. Without that the usual checks still run.
+        if (!this.#closing) this.#update(id, (x) => (x.progress = 'Claude is writing tests for what it changed'));
+        await this.#aim(id, await git(this.#opts.repo, ['rev-parse', `refs/heads/${id}`])).catch(() => {});
         this.#update(id, (c) => Object.assign(c, { status: 'sent_back', progress: null, wrote: said || null }));
         await this.scan();
       })
@@ -463,6 +484,35 @@ export class Engine extends EventEmitter {
       })
       .finally(() => this.#fixes.delete(id));
     this.#fixes.set(id, done);
+  }
+
+  /** Has Claude read the change and write requests aimed at its edges, then checks it again with them. */
+  harder(id: string) {
+    const c = this.change(id);
+    if (c.status !== 'ready') throw new Refused('It can be tested harder once the checks have passed.');
+    if (c.aiming) throw new Refused('Claude is already writing tests for it.');
+    this.#update(id, (x) => (x.aiming = true));
+    const job = this.#aim(id, c.head)
+      .then((n) => { this.#log('plain', `Claude wrote ${n} more test requests for “${c.title}”.`, id); return true; },
+        (err: Error) => { if (!this.#closing) this.#log('bad', `Claude could not write tests for “${c.title}”: ${err.message}`, id); return false; })
+      .then((wrote) => {
+        this.#update(id, (x) => { delete x.aiming; });
+        if (wrote && !this.#closing && this.change(id).status === 'ready') this.recheck(id);
+      })
+      .finally(() => this.#fixes.delete(`aim ${id}`));
+    this.#fixes.set(`aim ${id}`, job);
+  }
+
+  async #aim(id: string, head: string): Promise<number> {
+    const { repo } = this.#opts, live = this.env('prod').live.sha;
+    const sha = await combine(repo, live, head, `Verbier: ${id}`);
+    if (!sha) throw new Error('It clashes with a change that is already live.');
+    const [now, next] = [await this.#build(live), await this.#build(sha)], had = this.aimed(id);
+    const recording: Recorded[] = this.#opts.recording ?? JSON.parse(readFileSync(join(now.dir, 'verbier/recording.json'), 'utf8'));
+    const diff = await git(repo, ['diff', '--no-color', '--no-ext-diff', live, sha]);
+    const found = await aim(next.dir, diff, [...recording, ...had], { read: this.#opts.aimer ?? aimer(undefined, this.#stop.signal) });
+    this.#store.put(`aimed:${id}`, [...had, ...found].slice(-75));
+    return found.length;
   }
 
   /** Answers are advice. Nothing here can approve or change anything. */

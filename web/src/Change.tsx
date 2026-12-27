@@ -36,7 +36,7 @@ function Checks({ change: c }: { change: Item }) {
     ['Build', step(0), r ? <>Package <code>{short(r.digest)}</code>, commit <code>{short(c.head)}</code> merged onto production <code>{short(r.baseSha)}</code></> : c.steps[0]?.note],
     ['Unit tests', step(1), c.detail ? <details open><summary>Output</summary><pre>{c.detail}</pre></details>
       : r?.testsEdited.length ? <span className="warn">Edits existing tests in <code>{r.testsEdited.join(', ')}</code>. A pass is weaker evidence.</span> : r ? 'No existing tests edited' : ''],
-    ['Behavior comparison', !r ? step(2) : r.replayed === r.same ? ['Identical', 'good'] : [`${r.replayed - r.same} differ`, undecided(c) ? 'warn' : ''], r ? `${r.replayed} requests replayed against production and this change: ${r.same} identical, ${r.replayed - r.same} different${r.lessons ? `. Includes ${r.lessons} crash checks` : ''}` : ''],
+    ['Behavior comparison', !r ? step(2) : r.replayed === r.same ? ['Identical', 'good'] : [`${r.replayed - r.same} differ`, undecided(c) ? 'warn' : ''], r ? `${r.replayed} requests replayed against production and this change: ${r.same} identical, ${r.replayed - r.same} different${r.aimed ? `. ${r.aimed} written for this change by Claude` : ''}${r.unsteady ? `, ${r.unsteady} left out because production answers them differently each time` : ''}${r.lessons ? `. Includes ${r.lessons} crash checks` : ''}` : ''],
     ['Rollback', step(3), r ? (r.undo.safe ? 'Production’s current version works on data written by this change' : r.undo.note) : ''],
   ];
   if (r) {
@@ -159,6 +159,7 @@ export function ChangePage({ change: c, state, act, busy }: Props) {
             {s.next === 'release' && <button className="primary" disabled={busy} onClick={() => act(`${me}/ship`)}>Release to customers</button>}
             {canStage && <button className={s.next === 'staging' ? 'primary' : ''} disabled={busy} onClick={() => act(`${me}/staging`)}>Put on staging</button>}
             {r && !released && !rolling && !state.trials[c.id] && <button disabled={busy} onClick={() => act(`${me}/try`)}>Try it</button>}
+            {c.status === 'ready' && r && (!r.aimed || c.aiming) && <button disabled={busy || c.aiming} onClick={() => act(`${me}/harder`)}>{c.aiming ? 'Claude is writing tests…' : 'Test it harder'}</button>}
             {!state.demo && inStaging && !released && <a href={`http://localhost:${staging.port}/`} target="_blank" rel="noreferrer">Open staging</a>}
             {!state.demo && released && <a href={`http://localhost:${prod.port}/`} target="_blank" rel="noreferrer">Open the live site</a>}
             {rolling && <button className="danger" disabled={busy} onClick={() => act('undo')}>Stop and take it back</button>}

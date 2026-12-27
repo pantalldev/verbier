@@ -13,6 +13,8 @@ export type Difference = {
   impact: { field: string; change: string }[];
   /** Set when the difference is a page, so it can be shown side by side. */
   page: number | null; learned: boolean;
+  /** Set when only requests written for this change showed it: what the first of them tried. */
+  aim?: string;
 };
 
 export async function replay(target: number | string, requests: Recorded[]): Promise<Reply[]> {

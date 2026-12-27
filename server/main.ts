@@ -42,6 +42,7 @@ async function act({ engine, traffic }: Project, path: string, b: Record<string,
   if (verb === 'ship') return engine.ship(name);
   if (verb === 'try') return b.on === false ? engine.stopTrial(name) : engine.tryOut(name);
   if (verb === 'ask') return engine.ask(name, String(b.question ?? ''));
+  if (verb === 'harder') return engine.harder(name);
   if (verb === 'fix') return engine.fix(name, String(b.note ?? ''));
   if (verb === 'back') return engine.sendBack(name, String(b.note ?? ''));
   throw new Refused('Unknown action.');

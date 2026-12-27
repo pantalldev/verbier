@@ -15,7 +15,10 @@ export type Lesson = Recorded & { from: string; title: string; at: number };
 
 export type Report = {
   baseSha: string; sha: string; digest: string; replayed: number; same: number;
-  differences: Difference[]; measured: boolean; changedLines: number; lessons: number; untested: Untested[];
+  differences: Difference[]; measured: boolean; changedLines: number; lessons: number;
+  /** Requests Claude wrote for this change, and how many had to be left out because the live version answers them differently each time. */
+  aimed?: number; unsteady?: number;
+  untested: Untested[];
   settings: string[]; undo: { safe: boolean; note: string }; files: string[]; simpleOnly: boolean; careful: string[]; testsEdited: string[];
 };
 
@@ -24,6 +27,8 @@ export type Change = {
   risk: Risk | null; report: Report | null; decisions: Record<string, Decision>; note: string | null; problem: string | null; detail?: string | null; progress: string | null; attempts: number; updated: number;
   /** What Claude says it did, when it wrote this version. */
   wrote?: string | null;
+  /** Claude is writing extra requests for it. */
+  aiming?: boolean;
 };
 export type Answer = { question: string; answer: string | null; failed?: boolean; at: number; head: string };
 /** Two private copies running side by side on fresh data: what customers have now, and this change. */

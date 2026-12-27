@@ -72,6 +72,7 @@ export function Difference({ d, change: c, project, act, busy, base = 'Today' }:
       )}
       {decision?.why && <p>Reason given: {decision.why}</p>}
       {c && d.page !== null && <Pages url={`${project}/${path}/page/${d.page}`} words={d.fields.find((f) => f.field === 'page') ?? { before: '', after: '' }} />}
+      {d.aim && <p className="soft">Found by a request Claude wrote for this change: {d.aim}</p>}
       {example.length > 0 && <p className="sent"><span className="soft">For example, with</span> {example.map(([k, v]) => <span key={k}>{k} <b>{v}</b></span>)}</p>}
       <table>
         <thead><tr><th scope="col"><span className="sr">What</span></th><th scope="col">{base}</th><th scope="col">With this change</th></tr></thead>

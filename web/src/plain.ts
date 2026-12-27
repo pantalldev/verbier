@@ -13,6 +13,7 @@ const zero = (v: string) => /^\D?0(\.0+)?$/.test(v);
 
 /** What a customer would notice, in one line. Worked out from the replies, not written by an AI. */
 export function headline(d: Difference): string {
+  if (d.broke && Number(d.fields[0].before) >= 400) return Number(d.fields[0].after) >= 500 || d.fields[0].after === '0' ? 'Something that is refused today would crash' : 'Something is refused for a different reason';
   if (d.broke) return Number(d.fields[0].after) >= 500 || d.fields[0].after === '0' ? 'Something that works today would crash' : 'Something that works today would be refused';
   const page = d.fields.find((f) => f.field === 'page');
   if (page) {
@@ -62,6 +63,8 @@ export function answers(c: Item): Line[] {
       : r.untested.length ? { ask: 'Was all of the new code tried?', answer: 'Not all', tone: 'warn', why: `${r.untested.length} of ${count(r.changedLines, 'new or changed line')} never ran, so nobody has seen ${r.untested.length === 1 ? 'it' : 'them'} work.` }
       : { ask: 'Was all of the new code tried?', answer: 'Yes', tone: 'good', why: r.changedLines ? `${r.changedLines === 1 ? 'The one new or changed line' : `All ${r.changedLines} new or changed lines`} ran during the comparison.` : 'No running code changed.' },
   ];
+  out.push(r.aimed ? { ask: 'Were its edges tested?', answer: 'Yes', tone: 'good', why: `Claude read the change and wrote ${count(r.aimed, 'request')} for it, and Verbier replayed ${r.aimed === 1 ? 'it' : 'them'} on both versions.${r.differences.some((d) => d.aim) ? ' They found something the usual ones didn’t.' : ''}` }
+    : { ask: 'Were its edges tested?', answer: 'Not yet', tone: 'warn', why: 'Only the usual requests ran. Nothing was written for this change in particular.' });
   if (r.careful.length) out.push({ ask: 'Does it touch anything sensitive?', answer: 'Yes', tone: 'warn', why: `It changes ${count(r.careful.length, 'file')} marked as sensitive, such as prices or saved data.` });
   return out;
 }
