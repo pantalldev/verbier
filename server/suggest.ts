@@ -42,7 +42,7 @@ export function accept(answer: string, recording: Recorded[], limit: number): Su
 }
 
 const lines = (recording: Recorded[]) => recording.map((r) => JSON.stringify({ method: r.method, path: r.path, headers: r.headers, body: r.body })).filter((line, i, all) => all.indexOf(line) === i).slice(0, 200).join('\n');
-const FORMAT = `Reply with only a JSON array. Each item is {"method", "path", "headers" (optional), "body" (optional; an object is sent as JSON text, a string is sent as it is), "why"}. Set the content-type header yourself when there is a body.`;
+const FORMAT = `Reply with only a JSON array. Each item is {"method", "path", "headers" (optional), "body" (optional; an object is sent as JSON text, a string is sent as it is), "why"}. Set the content-type header yourself when there is a body. For a visitor coming back, send a cookie header with the cookie's real name and a made-up value, the same one each time and a different one per visitor: it is swapped for the cookie the app gave out.`;
 
 /** Requests written for one change, after reading it. They are only ever added to the recording, so a change can't soften its own checks. */
 export async function aim(folder: string, diff: string, recording: Recorded[], { limit = 25, notes = '', read = aimer() }: { limit?: number; notes?: string; read?: Reader } = {}): Promise<Suggested[]> {

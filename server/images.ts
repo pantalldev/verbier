@@ -4,7 +4,7 @@ import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { parseArgs, promisify } from 'node:util';
 import type { AppConfig } from './build.ts';
-import { compare, replay, type Difference } from './compare.ts';
+import { affected, compare, replay, volatile, type Difference } from './compare.ts';
 import type { Recorded } from './seed.ts';
 
 const run = promisify(execFile);
@@ -47,9 +47,10 @@ export async function inspect(live: string, next: string, provided: string[], ai
     const c = await launch(live, volumes[2], settings, rules.health);
     const again = await replay(c.base, requests);
     await c.stop();
-    const unsteady = new Set(requests.flatMap((r, i) => (compare([r], [was[i]], [again[i]], rules.ignore, rules.money, rules.ignoreText).length ? [i] : [])));
+    const ignore = [...rules.ignore, ...volatile(was, again)];
+    const unsteady = new Set(requests.flatMap((r, i) => (compare([r], [was[i]], [again[i]], ignore, rules.money, rules.ignoreText).length ? [i] : [])));
     const steady = <T>(xs: T[]) => xs.filter((_, i) => !unsteady.has(i));
-    const differences = compare(steady(requests), steady(was), steady(now), rules.ignore, rules.money, rules.ignoreText, steady(requests).filter((r) => recorded.includes(r)).length)
+    const differences = compare(steady(requests), steady(was), steady(now), ignore, rules.money, rules.ignoreText, steady(requests).filter((r) => recorded.includes(r)).length)
       .map(({ learned, ...d }) => ({ ...d, learned: false, suggested: learned && !recorded.includes(d.example) }));
 
     // A rollback runs the live image on data the new one has already changed.
@@ -78,7 +79,7 @@ export async function inspect(live: string, next: string, provided: string[], ai
 const cell = (s: string) => s.replaceAll('|', '\\|').replaceAll('\n', '<br>');
 
 export function markdown(live: string, next: string, v: Verdict): string {
-  const changed = v.differences.reduce((n, d) => n + d.count, 0);
+  const changed = affected(v.differences);
   return [
     `## ${v.blocked.length ? 'Blocked' : 'No blockers'}`, '',
     ...v.blocked.map((b) => `- ${b}`), ...(v.blocked.length ? [''] : []),

@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { build, type AppConfig, type Build } from './build.ts';
-import { compare, replay, type Difference } from './compare.ts';
+import { affected, compare, replay, volatile, type Difference } from './compare.ts';
 import { untestedLines } from './coverage.ts';
 import { runClaude } from './claude.ts';
 import { claude, fixBranch, type Fixer } from './fix.ts';
@@ -17,7 +17,7 @@ import { aim, aimer, type Reader, type Suggested } from './suggest.ts';
 import type { Answer, Blocker, Change, Decision, EnvName, EnvState, Event, Lesson, Release, Report, Risk, Step, Trial } from './types.ts';
 
 /** Raise this whenever the shape of a report changes. */
-const FORMAT = 12;
+const FORMAT = 13;
 
 export type Options = {
   data: string; repo: string;
@@ -343,13 +343,14 @@ export class Engine extends EventEmitter {
       } catch (err) { return fail(2, 'Would not start', `It would not start. ${(err as Error).message}`); }
       const [was, now] = await Promise.all(pair.map((a) => replay(a.port, requests)));
       await Promise.all(pair.map((a) => a.stop()));
-      const rules = [before.config.ignore, before.config.money, before.config.ignoreText] as const;
+      const rules = [before.config.ignore, before.config.money, before.config.ignoreText] as [string[], string[], string[] | undefined];
       // The recording is known to be steady. A request Claude wrote may get a new answer each time, which would prove nothing.
       let steady = requests.map(() => true);
-      if (aimed.length) {
+      if (aimed.length || compare(requests, was, now, ...rules).some((d) => d.header)) {
         const third = await launch(before, join(work, 'again'), settings);
         const again = await replay(third.port, requests);
         await third.stop();
+        rules[0] = [...rules[0], ...volatile(was, again)];
         steady = requests.map((r, i) => !aimed.includes(r as Suggested) || !compare([r], [was[i]], [again[i]], ...rules).length);
       }
       const keep = <T>(xs: T[]) => xs.filter((_, i) => steady[i]);
@@ -358,8 +359,8 @@ export class Engine extends EventEmitter {
         .map((d) => (aimed.includes(d.example as Suggested) ? { ...d, aim: (d.example as Suggested).why } : d));
       this.#store.put(`pages:${id}`, Object.fromEntries(differences.filter((d) => d.page !== null).map((d) => [d.page, [first[d.page!].body, second[d.page!].body]])));
       const { measured, changed, untested } = await untestedLines(repo, baseSha, sha, after.dir, cover);
-      const affected = differences.reduce((n, d) => n + d.count, 0);
-      step(2, 'passed', affected ? `${affected} of ${asked.length} behave differently` : `All ${asked.length} identical`);
+      const changedReplies = affected(differences);
+      step(2, 'passed', changedReplies ? `${changedReplies} of ${asked.length} behave differently` : `All ${asked.length} identical`);
 
       step(3, 'running');
       const undo = await this.#undoCheck(before, requests, was, newData, settings, launch);
@@ -373,7 +374,7 @@ export class Engine extends EventEmitter {
       const careful = files.filter((f) => touches(before.config.careful, f));
       const simpleOnly = files.length > 0 && files.every((f) => touches(before.config.simple, f)) && !differences.some((d) => d.broke);
       const report: Report = {
-        baseSha, sha, digest: after.digest, replayed: asked.length, same: asked.length - affected, aimed: aimed.length - (requests.length - asked.length), unsteady: requests.length - asked.length, differences,
+        baseSha, sha, digest: after.digest, replayed: asked.length, same: asked.length - changedReplies, aimed: aimed.length - (requests.length - asked.length), unsteady: requests.length - asked.length, differences,
         measured, changedLines: changed, untested, lessons: lessons.length, settings: after.config.settings.filter((k) => !before.config.settings.includes(k)), undo, files, simpleOnly, careful, testsEdited,
       };
       const risk: Risk = !undo.safe ? 'irreversible' : careful.length || testsEdited.length || differences.some((d) => d.serious) ? 'high' : simpleOnly ? 'low' : 'medium';

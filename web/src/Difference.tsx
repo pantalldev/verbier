@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { Difference as Diff } from '../../server/compare.ts';
 import { backend, type Act, type Item } from './live.ts';
-import { headline, label, reach, sent } from './plain.ts';
+import { headerName, headline, label, outcome, purpose, reach, sent } from './plain.ts';
 
 /** Marks the words that changed, so nobody has to play spot the difference. */
 function marked(html: string, changed: string): string {
@@ -28,9 +28,6 @@ function Pages({ url, words }: { url: string; words: { before: string; after: st
     </div>
   );
 }
-
-/** What a web status code means to someone who has never seen one. */
-const outcome = (code: string) => `${code === '0' ? 'No answer' : Number(code) >= 500 ? 'Crashes' : code === '404' ? 'Not found' : Number(code) >= 400 ? 'Refused' : 'Works'}${code === '0' ? '' : ` (${code})`}`;
 
 /** Six lines are enough to see what happened. The page itself is right above. */
 function short(text: string) {
@@ -75,11 +72,12 @@ export function Difference({ d, change: c, project, act, busy, base = 'Today' }:
       )}
       {decision?.why && <p>Reason given: {decision.why}</p>}
       {c && d.page !== null && <Pages url={`${project}/${path}/page/${d.page}`} words={d.fields.find((f) => f.field === 'page') ?? { before: '', after: '' }} />}
+      {d.header && <p className="soft">{purpose(d.fields[0].field)}</p>}
       {d.aim && <p className="soft">Found by a request Claude wrote for this change: {d.aim}</p>}
       {example.length > 0 && <p className="sent"><span className="soft">For example, with</span> {example.map(([k, v]) => <span key={k}>{k} <b>{v}</b></span>)}</p>}
       <table>
         <thead><tr><th scope="col"><span className="sr">What</span></th><th scope="col">{base}</th><th scope="col">With this change</th></tr></thead>
-        <tbody>{d.fields.map((f) => <tr key={f.field}><th scope="row">{f.field === 'page' ? 'Wording' : d.broke ? 'Result' : label(f.field)}</th><td>{d.broke ? outcome(f.before) : short(f.before)}</td><td><b>{d.broke ? outcome(f.after) : short(f.after)}</b></td></tr>)}</tbody>
+        <tbody>{d.fields.map((f) => { const result = d.broke || f.field === 'reply status', say = (v: string) => (result ? outcome(v, !d.broke) : short(v)); return <tr key={f.field}><th scope="row">{result ? 'Result' : f.field === 'page' ? 'Wording' : d.header ? headerName(f.field) : label(f.field)}</th><td>{say(f.before)}</td><td><b>{say(f.after)}</b></td></tr>; })}</tbody>
       </table>
       <details><summary>Technical details</summary><pre>{d.title}{d.when ? `\nwhen ${d.when}` : ''}{'\n\n'}{d.example.method} {d.example.path}{raw && `\n${raw.length > 600 ? `${raw.slice(0, 600)}…` : raw}`}{'\n\n'}{d.fields.map((f) => `${f.field}: ${short(f.before)} -> ${short(f.after)}`).join('\n')}</pre></details>
     </article>

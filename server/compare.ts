@@ -1,6 +1,7 @@
+import { parse, visitors } from './cookies.ts';
 import type { Recorded } from './seed.ts';
 
-export type Reply = { status: number; body: unknown };
+export type Reply = { status: number; body: unknown; headers?: Record<string, string> };
 export type Difference = {
   key: string; title: string; when: string | null; count: number; total: number;
   /** How many of `count` only read back something an affected request had saved. */
@@ -13,23 +14,54 @@ export type Difference = {
   impact: { field: string; change: string }[];
   /** Set when the difference is a page, so it can be shown side by side. */
   page: number | null; learned: boolean;
+  /** Set when it is about a header, not the reply itself. */
+  header?: true;
+  /** How many of `count` are in another difference too. */
+  overlap?: number;
   /** Set when only requests written for this change showed it: what the first of them tried. */
   aim?: string;
 };
 
+/** How many requests got a different reply, counting each once. */
+export const affected = (differences: Difference[]) => differences.reduce((n, d) => n + d.count - (d.overlap ?? 0), 0);
+
+// These follow the clock, the connection or the content, which is compared anyway.
+const PASSING = new Set(['date', 'connection', 'keep-alive', 'transfer-encoding', 'content-length', 'age', 'expires', 'server-timing', 'x-response-time']);
+const PRESENT = new Set(['etag', 'last-modified']);
+
+/** The headers worth comparing. A cookie's value is a secret and always new, so only its name and rules are kept. */
+export function told(headers: Headers): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [name, value] of headers) if (name !== 'set-cookie' && !PASSING.has(name)) out[name] = PRESENT.has(name) ? 'set' : value;
+  for (const c of headers.getSetCookie().map(parse)) out[`set-cookie ${c.name}`] = c.gone ? 'removed' : c.rules;
+  return out;
+}
+
+/** Headers that differ between two runs of the same version, such as a request number. They say nothing about a change. */
+export function volatile(was: Reply[], again: Reply[]): string[] {
+  const names = was.flatMap((r, i) => { const a = r.headers ?? {}, b = again[i].headers ?? {}; return [...new Set([...Object.keys(a), ...Object.keys(b)])].filter((n) => a[n] !== b[n]); });
+  return [...new Set(names)].map((n) => `header ${n}`);
+}
+
+/** Losing one of these removes a protection, or signs people out. */
+const GUARDS = /^(content-security-policy|strict-transport-security|x-frame-options|x-content-type-options)$/;
+const weaker = (name: string, before?: string, after?: string) => before !== undefined && (GUARDS.test(name) ? after === undefined
+  : name.startsWith('set-cookie ') && (after === undefined || ['httponly', 'secure'].some((r) => before.split('; ').includes(r) && !after.split('; ').includes(r) && after !== 'removed')));
+
 export async function replay(target: number | string, requests: Recorded[]): Promise<Reply[]> {
   const base = typeof target === 'string' ? target : `http://127.0.0.1:${target}`;
-  const replies: Reply[] = [];
+  const replies: Reply[] = [], people = visitors();
   for (const { method, path, body, headers, settle } of requests) {
     try {
       const res = await fetch(`${base}${path}`, {
-        method, headers, redirect: 'manual', body: body === undefined ? undefined : typeof body === 'string' ? body : JSON.stringify(body), signal: AbortSignal.timeout(5000),
+        method, headers: people.send(headers), redirect: 'manual', body: body === undefined ? undefined : typeof body === 'string' ? body : JSON.stringify(body), signal: AbortSignal.timeout(5000),
       });
+      people.receive(headers, res.headers.getSetCookie());
       const text = await res.text();
       let parsed: unknown = text;
       try { parsed = JSON.parse(text); } catch { /* a page, not data */ }
       if (res.status >= 300 && res.status < 400) parsed = { goesTo: res.headers.get('location') };
-      replies.push({ status: res.status, body: parsed });
+      replies.push({ status: res.status, body: parsed, headers: told(res.headers) });
       for (let i = 0; settle && i < 200; i++) {
         const page = await fetch(`${base}${settle.path}`, { signal: AbortSignal.timeout(5000) }).then((r) => r.text());
         if (!page.includes(settle.gone)) break;
@@ -180,13 +212,15 @@ export function compare(requests: Recorded[], before: Reply[], after: Reply[], i
     const a = flatten(before[i].body), b = flatten(after[i].body);
     const names = [...new Set([...a.keys(), ...b.keys()])].filter((f) => !ignore.includes(f.split('.').at(-1)!));
     const moved = (moves.get(i) ?? []).filter((m) => !ignore.includes(m.path.split('.').at(-1)!)).map((m) => ({ field: `${m.path || 'list'} order`, before: m.before, after: m.after, appeared: false, gone: false, zero: false }));
+    const [x, y] = [before[i].status, after[i].status];
+    const status = x !== y && !broke(i) ? [{ field: 'reply status', before: String(x), after: String(y), appeared: false, gone: false, zero: false }] : [];
     return [...moved, ...names.filter((f) => a.get(f) !== b.get(f)).map((field) => {
       let x = a.get(field), y = b.get(field);
       if (isPage(x) && isPage(y)) [x, y] = changedWords(x, y);
       let [was, now] = [display(x, field), display(y, field)];
       if (was === now && typeof x !== typeof y) [was, now] = [JSON.stringify(x) ?? was, JSON.stringify(y) ?? now]; // 1 and "1" look the same otherwise
       return { field, before: was, after: now, appeared: x === undefined, gone: y === undefined, zero: y === 0 };
-    })];
+    }), ...status];
   };
   const broke = (i: number) => after[i].status !== before[i].status && (after[i].status >= 400 || after[i].status === 0);
   /** Reading back something saved by an earlier request that already differs is an echo, not a new difference. */
@@ -197,7 +231,7 @@ export function compare(requests: Recorded[], before: Reply[], after: Reply[], i
     if (!changed.length && before[i].status === after[i].status) return;
     // Dropping to zero is kept apart from an ordinary change: it usually means a step was skipped.
     const dropped = changed.filter((c) => c.zero && !c.appeared).map((c) => `${c.field}=0`);
-    const shape = dropped.length ? dropped.join(',') : changed.map((c) => c.field + (c.appeared ? '+' : c.gone ? '-' : c.field === 'page' ? `:${c.before.replace(/[\d.,]+/g, '#')}` : '')).sort().join(',');
+    const shape = dropped.length ? dropped.join(',') : changed.map((c) => c.field + (c.appeared ? '+' : c.gone ? '-' : c.field === 'page' ? `:${c.before.replace(/[\d.,]+/g, '#')}` : c.field === 'reply status' ? `:${c.before}>${c.after}` : '')).sort().join(',');
     const route = `${req.method} ${req.path.replace(/\/\d+$/, '/:id')}`;
     const key = broke(i) ? `${route} broke ${after[i].status}` : `${shape}`;
     const id = (after[i].body as { id?: unknown } | null)?.id;
@@ -206,8 +240,30 @@ export function compare(requests: Recorded[], before: Reply[], after: Reply[], i
     if (source) return void echoes.set(source, (echoes.get(source) ?? 0) + 1);
     groups.set(key, [...(groups.get(key) ?? []), i]);
   });
-  const affected = new Set(requests.map((_, i) => i).filter((i) => fieldsOf(i).length || before[i].status !== after[i].status));
-  return [...groups].map(([key, hits]) => {
+  const touched = new Set(requests.map((_, i) => i).filter((i) => fieldsOf(i).length || before[i].status !== after[i].status));
+  // A header is its own difference. An error page is expected to have other headers than the page it replaced.
+  const headers = new Map<string, number[]>();
+  requests.forEach((_, i) => {
+    const a = before[i].headers, b = after[i].headers;
+    if (!a || !b || (broke(i) && (before[i].status < 400 || after[i].status >= 500))) return;
+    for (const name of new Set([...Object.keys(a), ...Object.keys(b)])) {
+      if (a[name] === b[name] || ignore.includes(`header ${name}`)) continue;
+      const key = `header ${name}${a[name] === undefined ? '+' : b[name] === undefined ? '-' : ''}`;
+      headers.set(key, [...(headers.get(key) ?? []), i]);
+    }
+  });
+  const only = new Set<number>();
+  const about = [...headers].map(([key, hits]): Difference => {
+    const i = hits[0], name = key.slice(7).replace(/[+-]$/, ''), [x, y] = [before[i].headers![name], after[i].headers![name]];
+    const again = hits.filter((h) => touched.has(h) || only.has(h)).length;
+    hits.forEach((h) => only.add(h));
+    return {
+      key, title: `Header ${name} ${x === undefined ? 'is new' : y === undefined ? 'is missing' : 'changed'}`, when: null, header: true, count: hits.length, ...(again && { overlap: again }), total: requests.length,
+      fields: [{ field: `header ${name}`, before: show(x), after: show(y) }], example: requests[i], broke: false, serious: hits.some((h) => weaker(name, before[h].headers![name], after[h].headers![name])),
+      impact: [], page: null, learned: hits.some((h) => h >= lessonsFrom),
+    };
+  }).sort((a, b) => Number(b.serious) - Number(a.serious) || a.count - b.count);
+  return [...groups].map(([key, hits]): Difference => {
     const i = hits[0];
     const fields = fieldsOf(i).map(({ field, before, after }) => ({ field, before, after }));
     const failed = broke(i);
@@ -216,11 +272,11 @@ export function compare(requests: Recorded[], before: Reply[], after: Reply[], i
     const title = failed ? (after[i].status >= 500 || after[i].status === 0 ? 'Requests now fail with a server error' : 'Requests are now refused')
       : zero.length ? `${zero.join(' and ')} drops to zero`
       : added.length ? `${added.join(' and ')} is new, and changes the result`
-      : fields.some((f) => f.field === 'page') ? pageTitle(fields[0])
+      : fields.some((f) => f.field === 'page') ? pageTitle(fields.find((f) => f.field === 'page')!)
       : `${fields.map((f) => f.field).join(', ')} changed`;
     // Judge the rule against requests of the same kind that did not change at all.
     const kind = (n: number) => `${requests[n].method} ${typeof requests[n].body} ${[...flatten(before[n].body).keys()].filter((k) => k !== 'id').join()}`;
-    const miss = requests.map((_, n) => n).filter((n) => kind(n) === kind(i) && !affected.has(n));
+    const miss = requests.map((_, n) => n).filter((n) => kind(n) === kind(i) && !touched.has(n));
     const impact = failed ? [] : money.flatMap((field) => {
       const sum = (replies: Reply[]) => hits.reduce((n, h) => n + (Number(flatten(replies[h].body).get(field)) || 0), 0);
       const change = sum(after) - sum(before);
@@ -234,5 +290,5 @@ export function compare(requests: Recorded[], before: Reply[], after: Reply[], i
       count: hits.length + (echoes.get(key) ?? 0), ...(echoes.has(key) && { echoes: echoes.get(key) }), total: requests.length, fields: failed ? [{ field: 'status', before: String(before[i].status), after: String(after[i].status) }] : fields,
       example: requests[i], broke: failed,
     };
-  }).sort((a, b) => Number(b.broke) - Number(a.broke) || Number(b.key.includes('=0')) - Number(a.key.includes('=0')) || a.count - b.count);
+  }).sort((a, b) => Number(b.broke) - Number(a.broke) || Number(b.key.includes('=0')) - Number(a.key.includes('=0')) || a.count - b.count).concat(about);
 }

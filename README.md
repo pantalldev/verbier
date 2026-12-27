@@ -107,7 +107,8 @@ So a comparison is only as good as the requests it replays. A clean result means
 - Isolation uses the Mac's built-in sandbox, which Apple has deprecated. It doesn't limit memory or CPU, and the rule keeping apps off your Wi-Fi could be bypassed by hostile code. On Linux, only the image comparison is supported, not the interface.
 - Apps that need the internet, such as calling a live API, can't do that here yet.
 - All three environments are on one machine, and the shoppers and recorded requests are simulated.
-- It compares the status and content of replies, not their headers, and doesn't keep cookies between requests, so it can't follow a signed-in visitor.
+- It follows a returning visitor only when the recorded requests include cookies. Each one is swapped for the cookie the app really gives out, so two visitors who both sign in before either comes back may be mixed up, the same way in both versions.
+- A header that disappears stops a release only when it protects visitors, such as a security header or a sign-in cookie. Others are shown for a person to decide on. Add `"header <name>"` to `ignore` in `verbier.json` to leave one out.
 - It only sees differences that a request triggers, whether recorded or written by Claude. A crash can also hide other differences until it is fixed.
 - It watches for failed requests during a rollout. A wrong answer that returns successfully won't trigger an undo.
 - Settings are stored in a local file only you can read, not in a secrets manager.

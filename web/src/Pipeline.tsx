@@ -22,7 +22,7 @@ type Tone = 'good' | 'bad' | '';
 const image = (ref: string) => /sha256:([0-9a-f]{8})/.exec(ref)?.[1];
 const when = (at: string) => new Date(at).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 const name = (s: string) => s[0].toUpperCase() + s.slice(1);
-const affected = (c: Verdict) => c.differences.reduce((n, d) => n + d.count, 0);
+const affected = (c: Verdict) => c.differences.reduce((n, d) => n + d.count - (d.overlap ?? 0), 0);
 const failedTest = (r: Rehearsal) => r.tests.find((t) => !t.passed);
 
 function standing(p: Pull, kind: Kind): { label: string; reason: string; tone: Tone } {

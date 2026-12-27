@@ -7,7 +7,18 @@ const upper = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 /** "items.0.unitPrice" reads as "items unit price". */
 export const label = (field: string) => field.split('.').filter((p) => !/^\d+$/.test(p)).map((p) => p.replace(/([a-z])([A-Z])/g, '$1 $2').replaceAll('_', ' ').toLowerCase()).join(' ') || 'reply';
-const labels = (d: Difference, keep: (f: Difference['fields'][number]) => boolean) => [...new Set(d.fields.filter(keep).map((f) => label(f.field)))];
+const HEADERS: [RegExp, string][] = [
+  [/^set-cookie /, 'What the browser is told to remember, such as staying signed in.'], [/^vary$/, 'Tells browsers and caches when a saved copy can’t be reused.'], [/^(cache-control|etag|last-modified)$/, 'Decides how long browsers keep a saved copy.'],
+  [/^access-control-/, 'Decides which other websites may use this.'], [/^(content-security-policy|strict-transport-security|x-frame-options|x-content-type-options)/, 'A protection browsers apply for visitors.'], [/^content-type$/, 'Tells browsers what kind of file this is.'],
+];
+/** What a header is for. Most people have never seen one. */
+export const purpose = (field: string) => HEADERS.find(([name]) => name.test(field.slice(7)))?.[1] ?? 'Extra information sent along with the reply. Visitors don’t see it, but other programs may use it.';
+export const headerName = (field: string) => field.slice(7).replace(/^set-cookie (.*)$/, 'cookie “$1”');
+
+const NAMES: Record<string, string> = { 200: 'OK', 201: 'Created', 202: 'Accepted', 204: 'No content', 301: 'Moved', 302: 'Sent elsewhere', 303: 'Sent elsewhere', 304: 'Not changed', 307: 'Sent elsewhere', 308: 'Moved' };
+/** What a web status code means to someone who has never seen one. */
+export const outcome = (code: string, named = false) => (code === '0' ? 'No answer' : `${Number(code) >= 500 ? 'Crashes' : code === '404' ? 'Not found' : Number(code) >= 400 ? 'Refused' : (named && NAMES[code]) || 'Works'} (${code})`);
+const labels = (d: Difference, keep: (f: Difference['fields'][number]) => boolean) => [...new Set(d.fields.filter((f) => f.field !== 'reply status').filter(keep).map((f) => label(f.field)))];
 const some = (names: string[]) => (names.length > 3 ? `${names.slice(0, 2).join(', ')} and ${names.length - 2} more` : list(names));
 const zero = (v: string) => /^\D?0(\.0+)?$/.test(v);
 
@@ -15,6 +26,14 @@ const zero = (v: string) => /^\D?0(\.0+)?$/.test(v);
 export function headline(d: Difference): string {
   if (d.broke && Number(d.fields[0].before) >= 400) return Number(d.fields[0].after) >= 500 || d.fields[0].after === '0' ? 'Something that is refused today would crash' : 'Something is refused for a different reason';
   if (d.broke) return Number(d.fields[0].after) >= 500 || d.fields[0].after === '0' ? 'Something that works today would crash' : 'Something that works today would be refused';
+  if (d.header) {
+    const [f] = d.fields, name = headerName(f.field);
+    if (f.field.startsWith('header set-cookie ')) return f.before === '(not there)' ? `It sets a new ${name}` : f.after === '(not there)' ? `The ${name} is no longer set` : f.after === 'removed' ? `The ${name} is deleted` : `The rules for the ${name} change`;
+    return `A behind-the-scenes detail ${f.before === '(not there)' ? 'is new' : f.after === '(not there)' ? 'is missing' : 'changes'}: ${name}`;
+  }
+  const status = d.fields.find((f) => f.field === 'reply status');
+  if (status && Number(status.before) >= 400) return 'Something that is refused today would work';
+  if (status && d.fields.length === 1) return `It answers “${outcome(status.after, true)}” instead of “${outcome(status.before, true)}”`;
   const page = d.fields.find((f) => f.field === 'page');
   if (page) {
     const [a, b] = [page.before.split('\n')[0], page.after.split('\n')[0]];
