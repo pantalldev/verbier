@@ -893,3 +893,43 @@ section > form + p {
 .nothing p {
   margin: 0 0 10px;
 }
+.guide {
+  display: flex;
+  gap: 16px;
+  align-items: baseline;
+  position: sticky;
+  top: 0;
+  z-index: 2;
+}
+.guide > b,
+.guide > a,
+.guide > button {
+  white-space: nowrap;
+}
+.guide > button,
+.guide > a {
+  margin-left: auto;
+}
+#different {
+  scroll-margin-top: 90px;
+}
+.guide > b {
+  color: var(--accent);
+}
+.guide strong {
+  font-weight: 600;
+}
+@media (max-width: 640px) {
+  .notice {
+    padding: 8px 16px;
+  }
+  .guide {
+    display: block;
+  }
+  .guide > button {
+    margin-top: 6px;
+  }
+  #different {
+    scroll-margin-top: 150px;
+  }
+}

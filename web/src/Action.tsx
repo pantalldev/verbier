@@ -231,7 +231,7 @@ export function Action(props: Props) {
   const missing = c.blockers.filter((b) => b.kind === 'setting');
   const close = () => setForm(null);
   return (
-    <section className={`action ${s.bad ? 'stop' : ''}`} aria-live="polite">
+    <section id="next" className={`action ${s.bad ? 'stop' : ''}`} aria-live="polite">
       <div>
         <h2 className={s.bad ? 'bad' : ''}>{s.label}</h2>
         <p>{s.reason}</p>

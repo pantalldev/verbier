@@ -347,7 +347,7 @@ function Summary({ change: c, state, act, busy }: Props) {
     <>
       <CodeReview change={c} act={act} busy={busy} demo={!!state.demo} />
       {r.differences.length > 0 && (
-        <section>
+        <section id="different">
           <h2>
             What’s different{' '}
             <span className="soft">

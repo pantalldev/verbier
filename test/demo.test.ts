@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { demo, type Demo } from '../web/src/demo.ts';
+import { guide, STORY } from '../web/src/guide.ts';
 import type { State } from '../web/src/live.ts';
 
 const file = new URL('../web/public/demo.json', import.meta.url);
@@ -82,4 +83,37 @@ test('approvals made while recording are never shown as the visitor’s', { skip
   for (let i = 0; i < 5000 && at('discount-codes').status !== 'ready'; i++) await new Promise((r) => setImmediate(r));
   assert.equal(at('discount-codes').status, 'ready');
   assert.deepEqual(at('discount-codes').decisions, {});
+});
+
+test('the guide leads from the problem to a finished release', { skip }, async (t) => {
+  const { act, at, state } = await open();
+  t.mock.method(globalThis, 'setTimeout', (f: () => void) => setImmediate(f)); // play it back at once
+  const steps: number[] = [];
+  const note = () => {
+    const { step } = guide(state())!;
+    if (steps.at(-1) !== step) steps.push(step);
+  };
+  const until = async (status: string) => {
+    for (let i = 0; i < 20_000 && (at(STORY).status !== status || !at(STORY).report); i++) {
+      note();
+      await new Promise((r) => setImmediate(r));
+    }
+    assert.equal(at(STORY).status, status);
+    note();
+  };
+  note();
+  assert.match(guide(state())!.next, /Ask Claude to fix it/);
+  await act(`change/${STORY}/fix`, { note: '' });
+  await until('ready');
+  assert.match(guide(state())!.next, /What’s different/);
+  for (const d of at(STORY).report!.differences)
+    await act(`change/${STORY}/decide`, { key: d.key, verdict: 'expected' });
+  note();
+  assert.match(guide(state())!.next, /Put on staging/);
+  await act(`change/${STORY}/staging`);
+  note();
+  assert.match(guide(state())!.next, /Release to customers/);
+  await act(`change/${STORY}/ship`);
+  await until('live');
+  assert.deepEqual(steps, [1, 2, 3, 4, 5]);
 });

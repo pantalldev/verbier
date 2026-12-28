@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { ChangePage } from './Change.tsx';
 import { Environments } from './Environments.tsx';
+import { guide, STORY } from './guide.ts';
 import { Join } from './Join.tsx';
 import { Pipeline } from './Pipeline.tsx';
 import { Releases } from './Releases.tsx';
@@ -136,6 +137,38 @@ function List({ state }: { state: State }) {
   );
 }
 
+/** Says what the public demo is, and what to do next in it. */
+function Guide({ state, here }: { state: State; here: boolean }) {
+  const stop = here && guide(state);
+  if (!stop)
+    return (
+      <p className="notice">
+        A recorded run on a sample shop, with real findings and Claude’s real replies. The buttons only change this
+        browser tab. <a href={`#${STORY}`}>Follow one change from start to finish</a>
+      </p>
+    );
+  return (
+    <aside className="notice guide" aria-label="What to do next" aria-live="polite">
+      <b>
+        Step {stop.step} of {stop.of}
+      </b>
+      <p>
+        {stop.now} <strong>{stop.next}</strong>
+      </p>
+      {stop.show && (
+        <button
+          onClick={() =>
+            document.getElementById(stop.show!)?.scrollIntoView({ block: stop.show === 'next' ? 'center' : 'start' })
+          }
+        >
+          Show me
+        </button>
+      )}
+      {state.changes.find((c) => c.id === STORY)?.status === 'live' && <a href="#">See the others</a>}
+    </aside>
+  );
+}
+
 export function App() {
   const [project, setProject] = useState(() => localStorage.getItem('project') ?? 'first');
   const { state, connected } = useLive(project);
@@ -234,12 +267,7 @@ export function App() {
         )}
         {!connected && <span className="bad">Reconnecting…</span>}
       </header>
-      {state.demo && !pipeline && (
-        <p className="notice">
-          This is a recorded run on a sample shop, with real findings and Claude’s real replies. The buttons work, and
-          only change this browser tab.
-        </p>
-      )}
+      {state.demo && !pipeline && <Guide state={state} here={change?.id === STORY} />}
       {error && (
         <p className="error" role="alert">
           {error}
