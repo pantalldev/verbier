@@ -21,7 +21,7 @@ function Copy({ url, main }: { url: string; main: boolean }) {
           })
       }
     >
-      {done ? 'Copied. Paste it into Claude Code' : 'Copy what to fix'}
+      {done ? 'Copied. Paste it where you wrote the change' : 'Copy what to fix'}
     </button>
   );
 }

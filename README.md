@@ -8,7 +8,7 @@
 
 [![A change that adds discount codes. Verbier found that orders over $1,000 are no longer charged any tax, tried it, and it happened.](docs/change.jpg)](https://pantalldev.github.io/verbier/)
 
-Claude Code and Codex can write a change in minutes. Knowing whether it is safe to release still takes someone who can read it. In the picture, a change adds discount codes to a shop. Its own tests pass, and it quietly stops charging tax on large orders. Verbier runs the new version next to the live one, sees the tax disappear, and says so in one sentence.
+AI can write a change in minutes. Knowing whether it is safe to release still takes someone who can read it. In the picture, a change adds discount codes to a shop. Its own tests pass, and it quietly stops charging tax on large orders. Verbier runs the new version next to the live one, sees the tax disappear, and says so in one sentence.
 
 ## How it works
 
@@ -28,7 +28,7 @@ A clean result means that nothing Verbier tried changed. It doesn't mean there i
 
 ## Run it
 
-You need a Mac with Node 22.12 or newer and Git. Anything Claude does uses your own Claude Code login.
+You need a Mac with Node 22.12 or newer and Git. The code review needs the `claude` command, signed in.
 
 ```bash
 npm install

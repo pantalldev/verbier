@@ -24,8 +24,7 @@ function Source({ state }: { state: State }) {
     );
   return (
     <p className="soft">
-      Build with Claude Code, Codex or anything else. Finished work is reviewed and tested here, and again each time it
-      is updated.{' '}
+      Build with any tool you like. Finished work is reviewed and tested here, and again each time it is updated.{' '}
       {state.demo || state.project === 'corner-shop'
         ? 'In this sample shop, these stand in for pull requests.'
         : 'In this project, every branch counts as a change.'}
@@ -45,7 +44,7 @@ function Nothing({ state }: { state: State }) {
           : 'Build a change on its own branch. It shows up here by itself, and the checks start straight away.'}
       </p>
       <p>
-        If you use Claude Code, you can say:{' '}
+        If you build with an AI tool, you can say:{' '}
         <q>
           {github
             ? 'Make this change on a new branch and open a pull request.'

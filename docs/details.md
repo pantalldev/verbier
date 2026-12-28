@@ -8,7 +8,7 @@ The [front page](../README.md) is the short version.
 2. **Read the review.** Claude reads the change for security, privacy, saved data, reliability, speed and completeness. Each problem is one sentence, such as *Orders over $1,000 are charged no tax at all*. Where it can, Verbier tries the problem on the running app and marks it **confirmed** or **not confirmed**.
 3. **See what's different.** Each difference is a sentence, such as *Tax becomes $0.00, only seen when subtotal is $1,238.00 or more*, with an example of today and after. You say whether each one is right.
 4. **Try it.** Use today’s version and the new one side by side, on throwaway data. Ask Claude questions about it, or press **Test it harder** to have Claude write requests aimed at the change's edges.
-5. **Send it back if it's wrong.** **Copy what to fix** gives you a message with all the evidence to paste into Claude Code. Push, and it is checked again.
+5. **Send it back if it's wrong.** **Copy what to fix** gives you a message with all the evidence to paste into the tool you wrote it with. Push, and it is checked again.
 6. **Release.** One button moves it to staging, and another to production. On the machine it goes to 5% of customers, then 50%, then everyone, and comes back by itself if it starts failing. For a project that is deployed from GitHub, the same buttons merge the pull request and release it there, once GitHub's own checks pass.
 
 ## Adding your own app

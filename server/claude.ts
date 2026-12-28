@@ -13,7 +13,7 @@ type Job = {
   progress?: (line: string) => void;
 };
 
-/** Runs Claude Code in one folder with only the tools named: no shell, no web, no plugins. Returns the last thing it says. */
+/** Runs Claude in one folder with only the tools named: no shell, no web, no plugins. Returns the last thing it says. */
 export const runClaude = ({
   folder,
   brief,
@@ -83,7 +83,7 @@ export const runClaude = ({
       reject(
         new Error(
           (err as NodeJS.ErrnoException).code === 'ENOENT'
-            ? 'Claude Code isn’t installed on this computer.'
+            ? 'The claude command isn’t installed on this computer.'
             : err.message,
         ),
       ),

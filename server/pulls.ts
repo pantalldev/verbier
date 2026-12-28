@@ -29,7 +29,7 @@ export const wanted = (listed: string): Pull[] =>
       head: p.headRefOid,
       author: p.author?.login ?? 'unknown',
       title: p.title,
-      says: (p.body ?? '').replace(/^.*Generated with \[Claude Code\].*$/m, '').trim(),
+      says: (p.body ?? '').replace(/^.*Generated with \[.*$/m, '').trim(),
       url: p.url,
       branch: p.headRefName,
     }));

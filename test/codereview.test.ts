@@ -181,7 +181,7 @@ test('code from strangers and drafts is never picked up', () => {
     headRefOid: 'x',
     author: { login: 'a' },
     title: 't',
-    body: 'Why.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)',
+    body: 'Why.\n\n🤖 Generated with [Some Tool](https://example.com)',
     url: 'u',
     headRefName: 'b',
     isDraft: false,
