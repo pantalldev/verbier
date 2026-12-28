@@ -1,0 +1,10 @@
+node_modules
+web/dist
+.data
+projects
+# The demo's changes are made by replacing exact text in these files.
+sample/shop
+# Recorded results.
+web/public
+*.md
+package-lock.json

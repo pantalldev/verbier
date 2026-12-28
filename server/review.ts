@@ -12,8 +12,15 @@ export type Area = (typeof AREAS)[number];
 /** Requests that would show a problem, and what the last reply must be for that to count. Decided before anything runs. */
 export type Trap = { requests: Recorded[]; status?: number; contains?: string };
 export type Finding = {
-  key: string; area: Area; serious: boolean; title: string; harm: string; fix: string;
-  file: string; line: number; code: string;
+  key: string;
+  area: Area;
+  serious: boolean;
+  title: string;
+  harm: string;
+  fix: string;
+  file: string;
+  line: number;
+  code: string;
   trap?: Trap;
   /** shown: the running app did it. already: the live version does it too. read: only seen in the code. */
   proof: 'shown' | 'already' | 'read';
@@ -21,11 +28,14 @@ export type Finding = {
   got?: { status: number; text: string };
 };
 export type Review = {
-  state: 'running' | 'done' | 'failed'; findings: Finding[];
+  state: 'running' | 'done' | 'failed';
+  findings: Finding[];
   /** One sentence on what was looked at in each area. */
   looked: Partial<Record<Area, string>>;
   /** The change this belongs to. The same change on a newer live version keeps its review, but every proof is run again. */
-  of: string; error?: string; skipped?: true;
+  of: string;
+  error?: string;
+  skipped?: true;
 };
 
 const RULES = `You review a change to an app before it is released, for someone who doesn't read code and has to decide.
@@ -33,7 +43,10 @@ You can only read files in the current folder, which holds the app with the chan
 Report only problems this change causes or makes reachable, that you would defend to a senior engineer. An empty list is a good answer. Never pad it.`;
 
 /** Runs Claude Code with reading only. */
-export const reviewer = (stop?: AbortSignal): Reader => (folder, brief) => runClaude({ folder, brief, rules: RULES, tools: ['Read', 'Grep', 'Glob'], minutes: 15, effort: 'high', stop });
+export const reviewer =
+  (stop?: AbortSignal): Reader =>
+  (folder, brief) =>
+    runClaude({ folder, brief, rules: RULES, tools: ['Read', 'Grep', 'Glob'], minutes: 15, effort: 'high', stop });
 
 const text = (v: unknown, max: number) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : null);
 const tight = (s: string) => s.replace(/\s+/g, '');
@@ -43,12 +56,30 @@ function trapOf(v: any): Trap | undefined {
   if (!v || typeof v !== 'object' || !Array.isArray(v.requests) || !v.requests.length || v.requests.length > 12) return;
   const requests: Recorded[] = [];
   for (const r of v.requests) {
-    if (!r || !/^(GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS)$/.test(r.method) || typeof r.path !== 'string' || !/^\/(?!\/)\S*$/.test(r.path)) return;
-    if (r.headers !== undefined && (typeof r.headers !== 'object' || r.headers === null || !Object.entries(r.headers).every(([k, x]) => /^[\w-]+$/.test(k) && typeof x === 'string' && !/[\r\n]/.test(x)))) return;
+    if (
+      !r ||
+      !/^(GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS)$/.test(r.method) ||
+      typeof r.path !== 'string' ||
+      !/^\/(?!\/)\S*$/.test(r.path)
+    )
+      return;
+    if (
+      r.headers !== undefined &&
+      (typeof r.headers !== 'object' ||
+        r.headers === null ||
+        !Object.entries(r.headers).every(([k, x]) => /^[\w-]+$/.test(k) && typeof x === 'string' && !/[\r\n]/.test(x)))
+    )
+      return;
     if (r.body !== undefined && (r.method === 'GET' || r.method === 'HEAD')) return;
-    requests.push({ method: r.method, path: r.path, ...(r.headers && { headers: r.headers }), ...(r.body !== undefined && { body: r.body }) });
+    requests.push({
+      method: r.method,
+      path: r.path,
+      ...(r.headers && { headers: r.headers }),
+      ...(r.body !== undefined && { body: r.body }),
+    });
   }
-  const status = Number.isInteger(v.status) ? (v.status as number) : undefined, contains = typeof v.contains === 'string' && tight(v.contains).length >= 4 ? (v.contains as string) : undefined;
+  const status = Number.isInteger(v.status) ? (v.status as number) : undefined,
+    contains = typeof v.contains === 'string' && tight(v.contains).length >= 4 ? (v.contains as string) : undefined;
   // "It answered 200" proves nothing. There has to be a failure, or something in the reply that shouldn't be there.
   if (!contains && !(status && status >= 400)) return;
   return { requests, ...(status && { status }), ...(contains && { contains }) };
@@ -60,23 +91,55 @@ class Unreadable extends Error {}
 /** Keeps only findings that quote code that is really there. */
 export function read(answer: string, folder: string): Pick<Review, 'findings' | 'looked'> {
   let said: any;
-  try { said = JSON.parse(answer.slice(answer.indexOf('{'), answer.lastIndexOf('}') + 1)); } catch { throw new Unreadable('Claude’s review wasn’t readable.'); }
+  try {
+    said = JSON.parse(answer.slice(answer.indexOf('{'), answer.lastIndexOf('}') + 1));
+  } catch {
+    throw new Unreadable('Claude’s review wasn’t readable.');
+  }
   if (!Array.isArray(said?.findings)) throw new Unreadable('Claude’s review wasn’t readable.');
-  const root = realpathSync(folder), findings: Finding[] = [];
+  const root = realpathSync(folder),
+    findings: Finding[] = [];
   for (const f of said.findings) {
-    const [title, harm, fix, code, file] = [text(f?.title, 160), text(f?.harm, 500), text(f?.fix, 500), text(f?.code, 400), text(f?.file, 300)];
+    const [title, harm, fix, code, file] = [
+      text(f?.title, 160),
+      text(f?.harm, 500),
+      text(f?.fix, 500),
+      text(f?.code, 400),
+      text(f?.file, 300),
+    ];
     if (!title || !harm || !fix || !code || !file || !AREAS.includes(f.area)) continue;
     const path = join(root, file);
     if (!existsSync(path) || !realpathSync(path).startsWith(root + sep)) continue;
-    const lines = readFileSync(path, 'utf8').split('\n'), first = tight(code.split('\n')[0]), at = first ? lines.findIndex((l) => tight(l).includes(first)) : -1;
+    const lines = readFileSync(path, 'utf8').split('\n'),
+      first = tight(code.split('\n')[0]),
+      at = first ? lines.findIndex((l) => tight(l).includes(first)) : -1;
     if (at < 0) continue;
-    const key = `review:${hash(`${f.area}|${file}|${first}`)}`, trap = trapOf(f.trap);
+    const key = `review:${hash(`${f.area}|${file}|${first}`)}`,
+      trap = trapOf(f.trap);
     if (findings.some((x) => x.key === key)) continue;
-    findings.push({ key, area: f.area, serious: f.serious === true, title, harm, fix, file, line: at + 1, code: lines[at].trim().slice(0, 300), ...(trap && { trap }), proof: 'read' });
+    findings.push({
+      key,
+      area: f.area,
+      serious: f.serious === true,
+      title,
+      harm,
+      fix,
+      file,
+      line: at + 1,
+      code: lines[at].trim().slice(0, 300),
+      ...(trap && { trap }),
+      proof: 'read',
+    });
     if (findings.length === 15) break;
   }
-  if (said.findings.length && !findings.length) throw new Unreadable('Claude’s review didn’t point at code that exists.');
-  const looked = Object.fromEntries(AREAS.flatMap((a) => { const t = text(said.looked?.[a], 300); return t ? [[a, t]] : []; }));
+  if (said.findings.length && !findings.length)
+    throw new Unreadable('Claude’s review didn’t point at code that exists.');
+  const looked = Object.fromEntries(
+    AREAS.flatMap((a) => {
+      const t = text(said.looked?.[a], 300);
+      return t ? [[a, t]] : [];
+    }),
+  );
   return { findings, looked };
 }
 
@@ -142,25 +205,46 @@ Reply with only this JSON object: {"checked": [{"n": 1, "holds": true, "serious"
 "serious" is true only if it shouldn't be released like this: customers, their data or the business would really be hurt, or something people rely on stops working in an ordinary situation.
 "same" is the number of an earlier one in the list that describes the same problem, or null.`;
   let said: any;
-  try { const answer = await ask(folder, brief); said = JSON.parse(answer.slice(answer.indexOf('{'), answer.lastIndexOf('}') + 1)); } catch { return findings; }
+  try {
+    const answer = await ask(folder, brief);
+    said = JSON.parse(answer.slice(answer.indexOf('{'), answer.lastIndexOf('}') + 1));
+  } catch {
+    return findings;
+  }
   if (!Array.isArray(said?.checked)) return findings;
   const of = (n: number) => said.checked.find((c: any) => c?.n === n);
   return findings.flatMap((f, i) => {
     const c = of(i + 1);
     if (!c) return [f];
     // A finding that can be tried stays: the running app is a better judge than another reader.
-    if (c.holds === false && !f.trap || Number.isInteger(c.same) && c.same > 0 && c.same < i + 1 && of(c.same)?.holds !== false) return [];
+    if (
+      (c.holds === false && !f.trap) ||
+      (Number.isInteger(c.same) && c.same > 0 && c.same < i + 1 && of(c.same)?.holds !== false)
+    )
+      return [];
     return [typeof c.serious === 'boolean' ? { ...f, serious: c.serious } : f];
   });
 }
 
 /** Two readings that look for different things, and a third that doubts what they found. */
-export async function review(folder: string, diff: string, says: string, ask: Reader): Promise<Pick<Review, 'findings' | 'looked'>> {
-  const [areas, cases] = await Promise.all([BY_AREA, BY_CASE].map(async (how) => {
-    const brief = task(diff, says, how);
-    // Now and then an answer isn't valid JSON. Asking once more nearly always settles it.
-    try { return read(await ask(folder, brief), folder); } catch (err) { if (!(err instanceof Unreadable)) throw err; return read(await ask(folder, brief), folder); }
-  }));
+export async function review(
+  folder: string,
+  diff: string,
+  says: string,
+  ask: Reader,
+): Promise<Pick<Review, 'findings' | 'looked'>> {
+  const [areas, cases] = await Promise.all(
+    [BY_AREA, BY_CASE].map(async (how) => {
+      const brief = task(diff, says, how);
+      // Now and then an answer isn't valid JSON. Asking once more nearly always settles it.
+      try {
+        return read(await ask(folder, brief), folder);
+      } catch (err) {
+        if (!(err instanceof Unreadable)) throw err;
+        return read(await ask(folder, brief), folder);
+      }
+    }),
+  );
   const all = [...areas.findings, ...cases.findings.filter((f) => !areas.findings.some((x) => x.key === f.key))];
   return { findings: await doubt(folder, diff, all, ask), looked: areas.looked };
 }
@@ -170,13 +254,25 @@ export function sprung({ status, contains }: Trap, reply: Reply | undefined): bo
   if (!reply) return false;
   const body = typeof reply.body === 'string' ? reply.body : JSON.stringify(reply.body);
   const failed = status !== undefined && status >= 500 && (reply.status >= 500 || reply.status === 0);
-  return (status === undefined || reply.status === status || failed) && (contains === undefined || (reply.status > 0 && tight(body).includes(tight(contains))));
+  return (
+    (status === undefined || reply.status === status || failed) &&
+    (contains === undefined || (reply.status > 0 && tight(body).includes(tight(contains))))
+  );
 }
 
 /** Lets the running app decide, on the new version and on the one customers have now. */
 export function judge(f: Finding, live: Reply[], next: Reply[]): Finding {
-  const { got: _, ...rest } = f, last = next.at(-1);
+  const { got: _, ...rest } = f,
+    last = next.at(-1);
   if (!f.trap || !last || !sprung(f.trap, last)) return { ...rest, proof: 'read' };
-  const body = typeof last.body === 'string' ? last.body : JSON.stringify(last.body), at = f.trap.contains ? Math.max(body.indexOf(f.trap.contains) - 80, 0) : 0;
-  return { ...rest, proof: sprung(f.trap, live.at(-1)) ? 'already' : 'shown', got: { status: last.status, text: last.status ? body.slice(at, at + 400) : 'No answer. The app stopped or took too long.' } };
+  const body = typeof last.body === 'string' ? last.body : JSON.stringify(last.body),
+    at = f.trap.contains ? Math.max(body.indexOf(f.trap.contains) - 80, 0) : 0;
+  return {
+    ...rest,
+    proof: sprung(f.trap, live.at(-1)) ? 'already' : 'shown',
+    got: {
+      status: last.status,
+      text: last.status ? body.slice(at, at + 400) : 'No answer. The app stopped or took too long.',
+    },
+  };
 }

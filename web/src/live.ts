@@ -4,7 +4,9 @@ import type { Answer, Blocker, Change, EnvName, EnvState, Event, Trial } from '.
 
 export type Item = Change & { blockers: Blocker[] };
 export type Env = EnvState & {
-  port: number; running: boolean; settings: string[];
+  port: number;
+  running: boolean;
+  settings: string[];
   tally: Record<'live' | 'next', { requests: number; errors: number }>;
   seconds: { at: number; live: number; next: number; errors: number }[];
 };
@@ -13,7 +15,18 @@ export type State = {
   releases?: 'reading' | (Release & { events: { at: number; tone: string; text: string }[] });
   /** Set when this is a recorded run: what can be asked for, and what was replied. */
   demo?: true;
-  answers: Record<string, Answer[]>; trials: Record<string, Trial>; now: number; changes: Item[]; envs: Record<EnvName, Env>; events: Event[]; traffic: boolean; project: string; projects: { id: string; name: string; github?: string }[]; isolation: string; lessons: { from: string; title: string; at: number; method: string; path: string }[] };
+  answers: Record<string, Answer[]>;
+  trials: Record<string, Trial>;
+  now: number;
+  changes: Item[];
+  envs: Record<EnvName, Env>;
+  events: Event[];
+  traffic: boolean;
+  project: string;
+  projects: { id: string; name: string; github?: string }[];
+  isolation: string;
+  lessons: { from: string; title: string; at: number; method: string; path: string }[];
+};
 /** False when it was refused. */
 export type Act = (path: string, body?: unknown) => Promise<boolean>;
 
@@ -34,17 +47,34 @@ const server: Backend = {
     return () => source.close();
   },
   async post(path, body = {}) {
-    const res = await fetch(`/api/${path}`, { method: 'POST', headers: { 'x-verbier': '1', 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    const res = await fetch(`/api/${path}`, {
+      method: 'POST',
+      headers: { 'x-verbier': '1', 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    });
     if (!res.ok) throw new Error((await res.json()).error);
   },
   get: (path) => fetch(`/api/${path}`).then((r) => r.json()),
 };
 export let backend = server;
-export const connect = (to: Backend) => { backend = to; };
+export const connect = (to: Backend) => {
+  backend = to;
+};
 
 export function useLive(project: string) {
   const [state, setState] = useState<State | null>(null);
   const [connected, setConnected] = useState(false);
-  useEffect(() => backend.watch(project, (s) => { setState(s); setConnected(true); }, () => setConnected(false)), [project]);
+  useEffect(
+    () =>
+      backend.watch(
+        project,
+        (s) => {
+          setState(s);
+          setConnected(true);
+        },
+        () => setConnected(false),
+      ),
+    [project],
+  );
   return { state, connected };
 }

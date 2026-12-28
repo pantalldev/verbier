@@ -21,8 +21,13 @@ export async function combine(repo: string, live: string, head: string, message:
   const date = await git(repo, ['show', '-s', '--format=%cI', head]);
   const { stdout } = await run('git', ['-C', repo, 'commit-tree', tree, '-p', live, '-p', head, '-m', message], {
     env: {
-      PATH: process.env.PATH, GIT_AUTHOR_NAME: 'Verbier', GIT_AUTHOR_EMAIL: 'bot@verbier.localhost', GIT_AUTHOR_DATE: date,
-      GIT_COMMITTER_NAME: 'Verbier', GIT_COMMITTER_EMAIL: 'bot@verbier.localhost', GIT_COMMITTER_DATE: date,
+      PATH: process.env.PATH,
+      GIT_AUTHOR_NAME: 'Verbier',
+      GIT_AUTHOR_EMAIL: 'bot@verbier.localhost',
+      GIT_AUTHOR_DATE: date,
+      GIT_COMMITTER_NAME: 'Verbier',
+      GIT_COMMITTER_EMAIL: 'bot@verbier.localhost',
+      GIT_COMMITTER_DATE: date,
     },
   });
   return stdout.trim();

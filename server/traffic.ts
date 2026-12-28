@@ -7,7 +7,10 @@ export class Traffic {
   #r = random(Date.now());
   #port: () => number;
   #pages: string[] | undefined;
-  constructor(port: () => number, pages?: string[]) { this.#port = port; this.#pages = pages; }
+  constructor(port: () => number, pages?: string[]) {
+    this.#port = port;
+    this.#pages = pages;
+  }
 
   set(on: boolean) {
     this.on = on;
@@ -26,12 +29,21 @@ export class Traffic {
       else if (r() < 0.3) res = await fetch(url + pick(['/', '/products']), { headers });
       else {
         const country = pick(['US', 'US', 'GB', 'GB', 'DE']);
-        const body: Record<string, unknown> = { items: [{ sku: pick(['mug', 'lamp', 'chair', 'desk']), qty: 1 + Math.floor(r() * 2) }], country };
+        const body: Record<string, unknown> = {
+          items: [{ sku: pick(['mug', 'lamp', 'chair', 'desk']), qty: 1 + Math.floor(r() * 2) }],
+          country,
+        };
         if (country === 'GB' && r() > 0.4) body.postcode = pick(['SW1A 1AA', 'IV2 3BW', 'EH1 1YZ']);
-        res = await fetch(url + (r() < 0.2 ? '/orders' : '/quote'), { method: 'POST', headers, body: JSON.stringify(body) });
+        res = await fetch(url + (r() < 0.2 ? '/orders' : '/quote'), {
+          method: 'POST',
+          headers,
+          body: JSON.stringify(body),
+        });
       }
       await res.arrayBuffer();
       return { status: res.status, version: res.headers.get('x-verbier-version') };
-    } catch { return { status: 0, version: null }; }
+    } catch {
+      return { status: 0, version: null };
+    }
   }
 }

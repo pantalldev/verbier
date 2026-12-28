@@ -12,7 +12,16 @@ async function open() {
   globalThis.fetch = async () => new Response(text);
   const b = demo('demo.json');
   let state!: State;
-  await new Promise<void>((done) => b.watch('corner-shop', (s) => { state = s; done(); }, () => {}));
+  await new Promise<void>((done) =>
+    b.watch(
+      'corner-shop',
+      (s) => {
+        state = s;
+        done();
+      },
+      () => {},
+    ),
+  );
   const at = (id: string) => state.changes.find((c) => c.id === id)!;
   return { b, at, state: () => state, act: (path: string, body?: unknown) => b.post(`corner-shop/${path}`, body) };
 }
@@ -41,20 +50,29 @@ test('the public demo enforces the same rules as the real thing', { skip }, asyn
 
 test('every recorded version has what its page needs', { skip }, async () => {
   const d: Demo = JSON.parse(text);
-  for (const id of ['discount-codes', 'clearer-order-totals', 'uk-remote-shipping', 'product-photos']) assert.equal(d.versions[id].length, 2, `${id} has a fix`);
-  for (const [id, list] of Object.entries(d.versions)) for (const [n, v] of list.entries()) {
-    assert.equal(v.change.review!.state, 'done', `${id} ${n} review`);
-    assert.equal(v.answers.length, 3, `${id} ${n} answers`);
-    assert.ok(v.code.includes('diff --git'), `${id} ${n} code`);
-    assert.equal(!!v.rollout, v.change.report!.undo.safe, `${id} ${n} rollout`);
-    if (!n && d.state.changes.some((c) => c.id === id)) assert.ok(v.harder!.change.report!.aimed! > 0 && v.harder!.answers.length === 3, `${id} tested harder`);
-    if (n || !d.state.changes.some((c) => c.id === id)) assert.equal(v.writing!.at(-1)!.status, 'ready', `${id} ${n} writing`);
-  }
-  assert.ok(d.versions['uk-remote-shipping'][0].harder!.change.report!.differences.some((x) => x.broke), 'the crash is found before release');
+  for (const id of ['discount-codes', 'clearer-order-totals', 'uk-remote-shipping', 'product-photos'])
+    assert.equal(d.versions[id].length, 2, `${id} has a fix`);
+  for (const [id, list] of Object.entries(d.versions))
+    for (const [n, v] of list.entries()) {
+      assert.equal(v.change.review!.state, 'done', `${id} ${n} review`);
+      assert.equal(v.answers.length, 3, `${id} ${n} answers`);
+      assert.ok(v.code.includes('diff --git'), `${id} ${n} code`);
+      assert.equal(!!v.rollout, v.change.report!.undo.safe, `${id} ${n} rollout`);
+      if (!n && d.state.changes.some((c) => c.id === id))
+        assert.ok(v.harder!.change.report!.aimed! > 0 && v.harder!.answers.length === 3, `${id} tested harder`);
+      if (n || !d.state.changes.some((c) => c.id === id))
+        assert.equal(v.writing!.at(-1)!.status, 'ready', `${id} ${n} writing`);
+    }
+  assert.ok(
+    d.versions['uk-remote-shipping'][0].harder!.change.report!.differences.some((x) => x.broke),
+    'the crash is found before release',
+  );
   assert.equal(d.versions['uk-remote-shipping'][0].rollout!.at(-1)!.status, 'undone');
   assert.equal(d.versions['uk-remote-shipping'][1].rollout!.at(-1)!.status, 'live');
   const { b } = await open();
-  for (const id of Object.keys(d.versions)) if (d.state.changes.some((c) => c.id === id)) for (const side of ['before', 'after'] as const) assert.match(b.trial!(id, side), /<html[^>]*><script>/);
+  for (const id of Object.keys(d.versions))
+    if (d.state.changes.some((c) => c.id === id))
+      for (const side of ['before', 'after'] as const) assert.match(b.trial!(id, side), /<html[^>]*><script>/);
 });
 
 test('approvals made while recording are never shown as the visitor’s', { skip }, async (t) => {

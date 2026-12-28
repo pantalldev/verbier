@@ -1,9 +1,7 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { chmodSync, readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { changes } from '../sample/changes.ts';
 import { applyChange } from '../server/seed.ts';
 import { sample, setup } from './help.ts';
 
@@ -21,7 +19,8 @@ test('sending back writes a useful brief, and a new version is checked by itself
 });
 
 test('Claude’s fix goes through every check again, and a failed fix is reported', async (t) => {
-  let works = false, brief = '';
+  let works = false,
+    brief = '';
   const { engine } = await setup(t, sample('discount-codes'), 20, async (folder, text) => {
     brief = text;
     if (!works) throw new Error('out of ideas');
@@ -31,7 +30,13 @@ test('Claude’s fix goes through every check again, and a failed fix is reporte
   engine.fix('discount-codes', 'Large orders need tax.');
   await engine.settled();
   assert.equal(engine.change('discount-codes').status, 'sent_back');
-  assert.match(engine.snapshot().events.map((e) => e.text).join(), /out of ideas/);
+  assert.match(
+    engine
+      .snapshot()
+      .events.map((e) => e.text)
+      .join(),
+    /out of ideas/,
+  );
   works = true;
   engine.fix('discount-codes', 'Large orders need tax.');
   await engine.settled();
@@ -63,17 +68,23 @@ test('an approval covers only what the person saw', async (t) => {
 
 test('a change that clashes with a live one can be joined with it', async (t) => {
   let brief = '';
-  const { engine } = await setup(t, [...sample('uk-remote-shipping'), ...sample('discount-codes')], 1, async (folder, text) => {
-    brief = text;
-    for (const f of /markers: (.*?)\. Join/.exec(text)?.[1].split(', ') ?? []) {
-      const file = join(folder, f);
-      const both = readFileSync(file, 'utf8').replace(/^(<{7}|={7}|>{7}).*\n/gm, '');
-      // The stand-in keeps the discounted tax line and gives it the postcode too.
-      writeFileSync(file, both);
-    }
-  });
+  const { engine } = await setup(
+    t,
+    [...sample('uk-remote-shipping'), ...sample('discount-codes')],
+    1,
+    async (folder, text) => {
+      brief = text;
+      for (const f of /markers: (.*?)\. Join/.exec(text)?.[1].split(', ') ?? []) {
+        const file = join(folder, f);
+        const both = readFileSync(file, 'utf8').replace(/^(<{7}|={7}|>{7}).*\n/gm, '');
+        // The stand-in keeps the discounted tax line and gives it the postcode too.
+        writeFileSync(file, both);
+      }
+    },
+  );
   const { says } = engine.change('discount-codes');
-  for (const d of engine.change('uk-remote-shipping').report!.differences) engine.decide('uk-remote-shipping', d.key, 'expected');
+  for (const d of engine.change('uk-remote-shipping').report!.differences)
+    engine.decide('uk-remote-shipping', d.key, 'expected');
   await engine.toStaging('uk-remote-shipping');
   await engine.ship('uk-remote-shipping');
   for (let i = 0; i < 400 && engine.change('uk-remote-shipping').status !== 'live'; i++) {

@@ -15,7 +15,8 @@ import type { Answer, Blocker, Change, EnvName, EnvState, Event, Lesson, Release
 export class Refused extends Error {}
 
 export type Options = {
-  data: string; repo: string;
+  data: string;
+  repo: string;
   /** For projects that don't carry their own verbier.json. */
   main?: string;
   /** Keep picking up new branches from where the project was copied. */
@@ -28,8 +29,17 @@ export type Options = {
   released?: { settings: () => Record<EnvName, string[]> | null };
   /** Puts the result on the pull request. Off unless the project asks for it. */
   post?: (pull: number, text: string) => Promise<void>;
-  config?: AppConfig; recording?: Recorded[]; settings?: Record<EnvName, Record<string, string>>;
-  ports?: { staging: number; prod: number }; tickMs?: number; minRequests?: number; fixer?: Fixer; asker?: Asker; aimer?: Reader; reviewer?: Reader; trialMs?: number;
+  config?: AppConfig;
+  recording?: Recorded[];
+  settings?: Record<EnvName, Record<string, string>>;
+  ports?: { staging: number; prod: number };
+  tickMs?: number;
+  minRequests?: number;
+  fixer?: Fixer;
+  asker?: Asker;
+  aimer?: Reader;
+  reviewer?: Reader;
+  trialMs?: number;
 };
 
 /** Runs one thing at a time, in order. */
@@ -64,7 +74,9 @@ export class Records extends EventEmitter {
     }
   }
 
-  changed() { this.emit('update'); }
+  changed() {
+    this.emit('update');
+  }
 
   // ---- changes -------------------------------------------------------------
 
@@ -73,7 +85,9 @@ export class Records extends EventEmitter {
     if (!c) throw new Refused('There is no change with that name.');
     return c;
   }
-  changes(): Change[] { return this.store.all<Change>('change:'); }
+  changes(): Change[] {
+    return this.store.all<Change>('change:');
+  }
   save(c: Change) {
     c.updated = Date.now();
     this.store.put(`change:${c.id}`, c);
@@ -86,15 +100,24 @@ export class Records extends EventEmitter {
     return c;
   }
   blockers(c: Change): Blocker[] {
-    if (this.opts.released) { const all = c.report?.settings ?? []; return blockers(c, this.opts.released.settings() ?? { staging: all, prod: all }, c.report?.sha); }
+    if (this.opts.released) {
+      const all = c.report?.settings ?? [];
+      return blockers(c, this.opts.released.settings() ?? { staging: all, prod: all }, c.report?.sha);
+    }
     const { staging, prod } = this.settings();
     const set = (values: Record<string, string>) => Object.keys(values).filter((k) => values[k]);
     return blockers(c, { staging: set(staging), prod: set(prod) }, this.env('staging')?.live.sha);
   }
-  answers(id: string): Answer[] { return this.store.get<Answer[]>(`answers:${id}`) ?? []; }
+  answers(id: string): Answer[] {
+    return this.store.get<Answer[]>(`answers:${id}`) ?? [];
+  }
   /** Requests Claude wrote for this change. They stay with it through every later version. */
-  aimed(id: string): Suggested[] { return this.store.get<Suggested[]>(`aimed:${id}`) ?? []; }
-  lessons(): Lesson[] { return this.store.get<Lesson[]>('lessons') ?? []; }
+  aimed(id: string): Suggested[] {
+    return this.store.get<Suggested[]>(`aimed:${id}`) ?? [];
+  }
+  lessons(): Lesson[] {
+    return this.store.get<Lesson[]>('lessons') ?? [];
+  }
   log(tone: Event['tone'], text: string, change: string | null = null, env: EnvName | null = null) {
     // Checking a change again and reaching the same verdict isn't news.
     if (change && this.store.events().find((e) => e.change === change)?.text === text) return void this.changed();
@@ -104,14 +127,23 @@ export class Records extends EventEmitter {
 
   // ---- environments --------------------------------------------------------
 
-  env(name: EnvName): EnvState { return this.store.get<EnvState>(`env:${name}`)!; }
+  env(name: EnvName): EnvState {
+    return this.store.get<EnvState>(`env:${name}`)!;
+  }
   saveEnv(name: EnvName, state: EnvState) {
     this.store.put(`env:${name}`, state);
     this.changed();
   }
-  settings(): Record<EnvName, Record<string, string>> { return JSON.parse(readFileSync(this.#settingsFile, 'utf8')); }
+  settings(): Record<EnvName, Record<string, string>> {
+    return JSON.parse(readFileSync(this.#settingsFile, 'utf8'));
+  }
   setSetting(env: EnvName, key: string, value: string) {
-    if (!/^[A-Z][A-Z0-9_]{0,63}$/.test(key) || ['PORT', 'PATH', 'HOME', 'TMPDIR'].includes(key) || key.startsWith('NODE_')) throw new Refused('That setting name isn’t allowed.');
+    if (
+      !/^[A-Z][A-Z0-9_]{0,63}$/.test(key) ||
+      ['PORT', 'PATH', 'HOME', 'TMPDIR'].includes(key) ||
+      key.startsWith('NODE_')
+    )
+      throw new Refused('That setting name isn’t allowed.');
     if (!value || value.length > 4000) throw new Refused('Enter a value first.');
     const all = this.settings();
     all[env][key] = value;
@@ -121,18 +153,25 @@ export class Records extends EventEmitter {
 
   // ---- packages ------------------------------------------------------------
 
-  build(sha: string) { return build(this.opts.repo, this.opts.data, sha, this.opts.config); }
+  build(sha: string) {
+    return build(this.opts.repo, this.opts.data, sha, this.opts.config);
+  }
 
   /** Refuses to run a package that isn't byte for byte the one that was tested. */
   async tested(release: Pick<Release, 'sha' | 'digest'>): Promise<Build> {
     const b = await this.build(release.sha);
-    if (b.digest !== release.digest) throw new Refused('This package is not the one that was tested, so it will not be run.');
+    if (b.digest !== release.digest)
+      throw new Refused('This package is not the one that was tested, so it will not be run.');
     return b;
   }
 
   /** The requests every change is compared with. They come from the version given, never from the change itself. */
-  recording(from: Build): Recorded[] { return this.opts.recording ?? JSON.parse(readFileSync(join(from.dir, 'verbier/recording.json'), 'utf8')); }
+  recording(from: Build): Recorded[] {
+    return this.opts.recording ?? JSON.parse(readFileSync(join(from.dir, 'verbier/recording.json'), 'utf8'));
+  }
 
   /** Notes which programs were started, so that any left over from a crash can be stopped next time. */
-  started(...pids: number[]) { this.store.put('pids', [...(this.store.get<number[]>('pids') ?? []).slice(-20), ...pids]); }
+  started(...pids: number[]) {
+    this.store.put('pids', [...(this.store.get<number[]>('pids') ?? []).slice(-20), ...pids]);
+  }
 }

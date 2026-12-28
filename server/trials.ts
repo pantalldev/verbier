@@ -10,10 +10,16 @@ export class Trials {
   #records: Records;
   #queue = new Queue();
   #open = new Map<string, Trial & { apps: Running[]; folder: string; timer: NodeJS.Timeout }>();
-  constructor(records: Records) { this.#records = records; }
+  constructor(records: Records) {
+    this.#records = records;
+  }
 
-  view(): Record<string, Trial> { return Object.fromEntries([...this.#open].map(([id, { before, after, until }]) => [id, { before, after, until }])); }
-  async close() { await Promise.all([...this.#open.keys()].map((id) => this.stop(id))); }
+  view(): Record<string, Trial> {
+    return Object.fromEntries([...this.#open].map(([id, { before, after, until }]) => [id, { before, after, until }]));
+  }
+  async close() {
+    await Promise.all([...this.#open.keys()].map((id) => this.stop(id)));
+  }
 
   /** Starts private copies of the live version and this change, so a person can use both before deciding. */
   start(id: string) {
@@ -26,8 +32,16 @@ export class Trials {
       const folder = realpathSync(mkdtempSync(join(tmpdir(), 'verbier-try-')));
       // Stand-in values: a trial must never act on real accounts.
       const settings = Object.fromEntries(after.config.settings.map((s) => [s, 'trial']));
-      const gone = () => { if (this.#open.has(id)) void this.stop(id); };
-      const started = await Promise.allSettled([before, after].map((b, i) => { const data = join(folder, String(i)); mkdirSync(data, { recursive: true }); return start(b, settings, data, gone); }));
+      const gone = () => {
+        if (this.#open.has(id)) void this.stop(id);
+      };
+      const started = await Promise.allSettled(
+        [before, after].map((b, i) => {
+          const data = join(folder, String(i));
+          mkdirSync(data, { recursive: true });
+          return start(b, settings, data, gone);
+        }),
+      );
       const apps = started.flatMap((s) => (s.status === 'fulfilled' ? [s.value] : []));
       if (apps.length < 2) {
         await Promise.all(apps.map((a) => a.stop()));
@@ -42,7 +56,9 @@ export class Trials {
     });
   }
 
-  stop(id: string) { return this.#queue.run(() => this.#end(id)); }
+  stop(id: string) {
+    return this.#queue.run(() => this.#end(id));
+  }
 
   async #end(id: string) {
     const t = this.#open.get(id);

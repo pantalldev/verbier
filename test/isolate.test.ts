@@ -7,7 +7,14 @@ import { test } from 'node:test';
 import { setup } from './help.ts';
 
 test('an app that listens on every address is only reachable from this computer', async (t) => {
-  const { engine } = await setup(t, [{ branch: 'open', title: 'Open', says: '', edits: [{ file: 'src/server.ts', find: "'127.0.0.1'", put: "'0.0.0.0'" }] }]);
+  const { engine } = await setup(t, [
+    {
+      branch: 'open',
+      title: 'Open',
+      says: '',
+      edits: [{ file: 'src/server.ts', find: "'127.0.0.1'", put: "'0.0.0.0'" }],
+    },
+  ]);
   await engine.toStaging('open');
   const { pid } = engine.routers.staging.live!;
   const { stdout } = await promisify(execFile)('lsof', ['-nP', '-a', '-p', String(pid), '-iTCP', '-sTCP:LISTEN']);
@@ -20,7 +27,11 @@ test('an app can reach its own data and nothing else', async (t) => {
   await once(neighbour, 'listening');
   t.after(() => neighbour.close());
   const { port } = neighbour.address() as { port: number };
-  assert.equal((await fetch(`http://127.0.0.1:${port}`)).status, 200, 'the neighbour is reachable from outside the sandbox');
+  assert.equal(
+    (await fetch(`http://127.0.0.1:${port}`)).status,
+    200,
+    'the neighbour is reachable from outside the sandbox',
+  );
   const probe = `import { readFileSync, writeFileSync } from 'node:fs';
 const attempt = async (f: () => unknown) => { try { await f(); return 'allowed'; } catch { return 'blocked'; } };
 const found = {
@@ -33,12 +44,32 @@ const found = {
   secrets: Object.keys(process.env).filter((k) => /TOKEN|KEY|SECRET/.test(k)).join(),
 };
 `;
-  const { engine } = await setup(t, [{ branch: 'probe', title: 'Probe', says: '', edits: [
-    { file: 'src/server.ts', find: 'const db = open(', put: `${probe}const db = open(` },
-    { file: 'src/server.ts', find: "if (route === 'GET /products') return [200, all()];", put: "if (route === 'GET /products') return [200, all()];\n  if (route === 'GET /found') return [200, found];" },
-  ] }]);
-  for (const d of engine.change('probe').report!.differences) engine.decide('probe', d.key, 'expected', 'Checked by the test');
+  const { engine } = await setup(t, [
+    {
+      branch: 'probe',
+      title: 'Probe',
+      says: '',
+      edits: [
+        { file: 'src/server.ts', find: 'const db = open(', put: `${probe}const db = open(` },
+        {
+          file: 'src/server.ts',
+          find: "if (route === 'GET /products') return [200, all()];",
+          put: "if (route === 'GET /products') return [200, all()];\n  if (route === 'GET /found') return [200, found];",
+        },
+      ],
+    },
+  ]);
+  for (const d of engine.change('probe').report!.differences)
+    engine.decide('probe', d.key, 'expected', 'Checked by the test');
   await engine.toStaging('probe');
   const found = await fetch(`http://127.0.0.1:${engine.ports.staging}/found`).then((r) => r.json());
-  assert.deepEqual(found, { ownData: 'allowed', home: 'blocked', tmp: 'blocked', ownCode: 'blocked', internet: 'blocked', otherPorts: 'blocked', secrets: 'GIFT_PARTNER_KEY' });
+  assert.deepEqual(found, {
+    ownData: 'allowed',
+    home: 'blocked',
+    tmp: 'blocked',
+    ownCode: 'blocked',
+    internet: 'blocked',
+    otherPorts: 'blocked',
+    secrets: 'GIFT_PARTNER_KEY',
+  });
 });

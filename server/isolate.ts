@@ -31,7 +31,10 @@ export const isolation = process.platform === 'darwin' && existsSync('/usr/bin/s
 export function contain(args: string[], place: Place): Command {
   args = ['--require', loopback, ...args];
   mkdirSync(join(place.write, 'tmp'), { recursive: true });
-  if (isolation === 'mac-sandbox') return { file: '/usr/bin/sandbox-exec', args: ['-p', macSandbox(place), node, ...args] };
+  if (isolation === 'mac-sandbox')
+    return { file: '/usr/bin/sandbox-exec', args: ['-p', macSandbox(place), node, ...args] };
   if (process.env.VERBIER_UNSAFE === 'yes') return { file: node, args };
-  throw new Error('There is no isolation on this system yet. Set VERBIER_UNSAFE=yes to run code you fully trust without it.');
+  throw new Error(
+    'There is no isolation on this system yet. Set VERBIER_UNSAFE=yes to run code you fully trust without it.',
+  );
 }

@@ -5,7 +5,15 @@ import type { Running } from './runner.ts';
 export type Tally = { requests: number; errors: number };
 export type Second = { at: number; live: number; next: number; errors: number };
 
-const hopByHop = new Set(['connection', 'keep-alive', 'transfer-encoding', 'upgrade', 'te', 'trailer', 'proxy-authorization']);
+const hopByHop = new Set([
+  'connection',
+  'keep-alive',
+  'transfer-encoding',
+  'upgrade',
+  'te',
+  'trailer',
+  'proxy-authorization',
+]);
 
 /** The front door for one environment. It decides which version each visitor gets. */
 export class Router {
@@ -67,7 +75,9 @@ export class Router {
         if (size > 1_000_000) return void res.writeHead(413).end();
         chunks.push(c);
       }
-    } catch { return void res.destroy(); }
+    } catch {
+      return void res.destroy();
+    }
 
     const cookie = /(?:^|; )visitor=([\w-]+)/.exec(req.headers.cookie ?? '')?.[1];
     const visitor = cookie ?? crypto.randomUUID();
@@ -85,23 +95,40 @@ export class Router {
         this.#count(side, failed);
       };
       const headers = Object.fromEntries(Object.entries(req.headers).filter(([k]) => !hopByHop.has(k)));
-      const out = request({ host: '127.0.0.1', port: target.port, method: req.method, path: req.url, headers, timeout: 15_000 }, (reply) => {
-        const back = Object.fromEntries(Object.entries(reply.headers).filter(([k]) => !hopByHop.has(k)));
-        if (!cookie) back['set-cookie'] = [...(reply.headers['set-cookie'] ?? []), `visitor=${visitor}; Path=/; HttpOnly; SameSite=Lax`];
-        res.writeHead(reply.statusCode ?? 502, { ...back, 'x-verbier-version': target.build.sha.slice(0, 7) });
-        reply.pipe(res);
-        reply.once('end', () => {
-          const failed = (reply.statusCode ?? 500) >= 500;
-          done(failed);
-          if (failed && side === 'next') this.onFailure?.({ method: req.method!, path: req.url!, body: size ? Buffer.concat(chunks).toString() : undefined, type: req.headers['content-type'] });
-        });
-        reply.once('error', () => { done(true); res.destroy(); });
-      });
+      const out = request(
+        { host: '127.0.0.1', port: target.port, method: req.method, path: req.url, headers, timeout: 15_000 },
+        (reply) => {
+          const back = Object.fromEntries(Object.entries(reply.headers).filter(([k]) => !hopByHop.has(k)));
+          if (!cookie)
+            back['set-cookie'] = [
+              ...(reply.headers['set-cookie'] ?? []),
+              `visitor=${visitor}; Path=/; HttpOnly; SameSite=Lax`,
+            ];
+          res.writeHead(reply.statusCode ?? 502, { ...back, 'x-verbier-version': target.build.sha.slice(0, 7) });
+          reply.pipe(res);
+          reply.once('end', () => {
+            const failed = (reply.statusCode ?? 500) >= 500;
+            done(failed);
+            if (failed && side === 'next')
+              this.onFailure?.({
+                method: req.method!,
+                path: req.url!,
+                body: size ? Buffer.concat(chunks).toString() : undefined,
+                type: req.headers['content-type'],
+              });
+          });
+          reply.once('error', () => {
+            done(true);
+            res.destroy();
+          });
+        },
+      );
       out.once('timeout', () => out.destroy(new Error('timeout')));
       out.once('error', (err: NodeJS.ErrnoException) => {
         done(true);
         // Refused means the new version never saw the request, so it is safe to give it to the live one.
-        if (retry && err.code === 'ECONNREFUSED' && this.live && this.live !== target) return attempt(this.live, 'live', false);
+        if (retry && err.code === 'ECONNREFUSED' && this.live && this.live !== target)
+          return attempt(this.live, 'live', false);
         if (res.headersSent) res.destroy();
         else res.writeHead(502).end('This version did not answer.');
       });

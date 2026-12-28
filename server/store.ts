@@ -15,16 +15,26 @@ export class Store {
     return row && JSON.parse(row.doc);
   }
   put(id: string, doc: unknown) {
-    this.#db.prepare('INSERT INTO docs VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET doc = excluded.doc').run(id, JSON.stringify(doc));
+    this.#db
+      .prepare('INSERT INTO docs VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET doc = excluded.doc')
+      .run(id, JSON.stringify(doc));
   }
   all<T>(prefix: string): T[] {
-    return (this.#db.prepare('SELECT doc FROM docs WHERE substr(id, 1, ?) = ?').all(prefix.length, prefix) as { doc: string }[]).map((r) => JSON.parse(r.doc));
+    return (
+      this.#db.prepare('SELECT doc FROM docs WHERE substr(id, 1, ?) = ?').all(prefix.length, prefix) as {
+        doc: string;
+      }[]
+    ).map((r) => JSON.parse(r.doc));
   }
   log(event: Event) {
     this.#db.prepare('INSERT INTO events (doc) VALUES (?)').run(JSON.stringify(event));
   }
   events(limit = 40): Event[] {
-    return (this.#db.prepare('SELECT doc FROM events ORDER BY n DESC LIMIT ?').all(limit) as { doc: string }[]).map((r) => JSON.parse(r.doc));
+    return (this.#db.prepare('SELECT doc FROM events ORDER BY n DESC LIMIT ?').all(limit) as { doc: string }[]).map(
+      (r) => JSON.parse(r.doc),
+    );
   }
-  close() { this.#db.close(); }
+  close() {
+    this.#db.close();
+  }
 }

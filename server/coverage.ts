@@ -12,16 +12,21 @@ type Transformed = { lineLengths: number[]; data: { mappings: string } };
 /** For code that was transformed before running: where each original line ended up. */
 function positions({ lineLengths, data }: Transformed): Map<number, number[]> {
   const out = new Map<number, number[]>();
-  let line = 0, start = 0; // original line, and where the current output line starts
+  let line = 0,
+    start = 0; // original line, and where the current output line starts
   data.mappings.split(';').forEach((row, i) => {
     let column = 0;
     for (const segment of row ? row.split(',') : []) {
       const fields: number[] = [];
-      let value = 0, shift = 0;
+      let value = 0,
+        shift = 0;
       for (const ch of segment) {
         const digit = DIGITS.indexOf(ch);
         value += (digit & 31) << shift;
-        if (digit & 32) { shift += 5; continue; }
+        if (digit & 32) {
+          shift += 5;
+          continue;
+        }
         fields.push(value & 1 ? -(value >> 1) : value >> 1);
         value = shift = 0;
       }
@@ -36,7 +41,13 @@ function positions({ lineLengths, data }: Transformed): Map<number, number[]> {
 }
 
 /** Finds changed lines that no replayed request ever ran, using the engine's own coverage data. */
-export async function untestedLines(repo: string, from: string, to: string, dir: string, coverageDir: string): Promise<{ measured: boolean; changed: number; untested: Untested[] }> {
+export async function untestedLines(
+  repo: string,
+  from: string,
+  to: string,
+  dir: string,
+  coverageDir: string,
+): Promise<{ measured: boolean; changed: number; untested: Untested[] }> {
   const diff = await git(repo, ['diff', '-U0', '--no-color', '--no-ext-diff', from, to, '--', 'src']);
   const lines = new Map<string, number[]>();
   let file = '';
@@ -45,7 +56,9 @@ export async function untestedLines(repo: string, from: string, to: string, dir:
     const m = /^@@ -\S+ \+(\d+)(?:,(\d+))? @@/.exec(l);
     if (m) for (let n = 0; n < Number(m[2] ?? 1); n++) lines.set(file, [...(lines.get(file) ?? []), Number(m[1]) + n]);
   }
-  const runs = existsSync(coverageDir) ? readdirSync(coverageDir).map((f) => JSON.parse(readFileSync(join(coverageDir, f), 'utf8'))) : [];
+  const runs = existsSync(coverageDir)
+    ? readdirSync(coverageDir).map((f) => JSON.parse(readFileSync(join(coverageDir, f), 'utf8')))
+    : [];
   const untested: Untested[] = [];
   let changed = 0;
   for (const [name, numbers] of lines) {
@@ -54,15 +67,20 @@ export async function untestedLines(repo: string, from: string, to: string, dir:
     const text = readFileSync(path, 'utf8');
     const url = pathToFileURL(realpathSync(path)).href;
     const script = runs.flatMap((r) => r.result).find((s) => s.url === url);
-    const transformed: Transformed | undefined = runs.map((r) => r['source-map-cache']?.[url]).find((m) => m?.data?.mappings);
+    const transformed: Transformed | undefined = runs
+      .map((r) => r['source-map-cache']?.[url])
+      .find((m) => m?.data?.mappings);
     const moved = transformed && positions(transformed);
     const ran = new Uint8Array(transformed ? transformed.lineLengths.reduce((n, l) => n + l + 1, 0) : text.length);
-    for (const fn of script?.functions ?? []) for (const { startOffset, endOffset, count } of fn.ranges as Range[]) ran.fill(count > 0 ? 1 : 0, startOffset, endOffset);
+    for (const fn of script?.functions ?? [])
+      for (const { startOffset, endOffset, count } of fn.ranges as Range[])
+        ran.fill(count > 0 ? 1 : 0, startOffset, endOffset);
     const all = text.split('\n');
     const starts: number[] = [];
     all.reduce((at, l) => (starts.push(at), at + l.length + 1), 0);
     for (const n of numbers) {
-      const code = all[n - 1], trimmed = code.trim();
+      const code = all[n - 1],
+        trimmed = code.trim();
       if (!trimmed || /^(\/\/|\/?\*|[{}()\];,]+$|import |export type|type )/.test(trimmed)) continue;
       if (moved) {
         const at = moved.get(n);

@@ -12,14 +12,40 @@ import { demoSettings, seed } from '../server/seed.ts';
 
 export const sample = (...ids: string[]) => changes.filter((c) => ids.includes(c.branch));
 
-export async function setup(t: TestContext, list: SampleChange[], minRequests = 20, fixer: Fixer = async () => { throw new Error('no fixer in this test'); }, asker?: Asker, aimer: Reader = async () => { throw new Error('no aimer in this test'); }, more: Partial<Options> = {}) {
+export async function setup(
+  t: TestContext,
+  list: SampleChange[],
+  minRequests = 20,
+  fixer: Fixer = async () => {
+    throw new Error('no fixer in this test');
+  },
+  asker?: Asker,
+  aimer: Reader = async () => {
+    throw new Error('no aimer in this test');
+  },
+  more: Partial<Options> = {},
+) {
   const data = realpathSync(mkdtempSync(join(tmpdir(), 'verbier-test-')));
   const repo = join(data, 'shop');
   await seed(repo, list);
-  const engine = new Engine({ data, repo, settings: demoSettings, tickMs: 50, minRequests, fixer, asker, aimer, reviewer: async () => '{"findings": []}', ...more });
+  const engine = new Engine({
+    data,
+    repo,
+    settings: demoSettings,
+    tickMs: 50,
+    minRequests,
+    fixer,
+    asker,
+    aimer,
+    reviewer: async () => '{"findings": []}',
+    ...more,
+  });
   await engine.open();
   await engine.settled();
-  t.after(async () => { await engine.close(); rmSync(data, { recursive: true, force: true }); });
+  t.after(async () => {
+    await engine.close();
+    rmSync(data, { recursive: true, force: true });
+  });
   return { engine, data, repo };
 }
 

@@ -17,7 +17,19 @@ before(async () => {
   await seed(repo);
   for (const branch of ['main', ...changes.map((c) => c.branch)]) {
     const code = execFileSync('git', ['-C', repo, 'archive', branch], { maxBuffer: 1 << 26 });
-    execFileSync('docker', ['build', '-q', '-t', `${name}:${branch}`, '--label', `org.opencontainers.image.source=https://github.com/${process.env.GITHUB_REPOSITORY ?? 'pantalldev/verbier'}`, '-'], { input: code });
+    execFileSync(
+      'docker',
+      [
+        'build',
+        '-q',
+        '-t',
+        `${name}:${branch}`,
+        '--label',
+        `org.opencontainers.image.source=https://github.com/${process.env.GITHUB_REPOSITORY ?? 'pantalldev/verbier'}`,
+        '-',
+      ],
+      { input: code },
+    );
   }
 });
 
@@ -50,8 +62,12 @@ test('the blank postcode crash is not in the recording, so only a rollout can ca
   assert.deepEqual(v.blocked, []);
 });
 test('a suggested request catches the blank postcode crash before a rollout', async () => {
-  const extra = JSON.stringify([{ method: 'POST', path: '/quote', body: { items: [{ sku: 'mug', qty: 1 }], country: 'GB' }, why: 'No postcode' }]);
-  execFileSync('docker', ['build', '-q', '-t', `${name}:main-suggested`, '-'], { input: `FROM ${name}:main\nUSER root\nRUN echo '${extra}' > verbier/suggested.json\nUSER node\n` });
+  const extra = JSON.stringify([
+    { method: 'POST', path: '/quote', body: { items: [{ sku: 'mug', qty: 1 }], country: 'GB' }, why: 'No postcode' },
+  ]);
+  execFileSync('docker', ['build', '-q', '-t', `${name}:main-suggested`, '-'], {
+    input: `FROM ${name}:main\nUSER root\nRUN echo '${extra}' > verbier/suggested.json\nUSER node\n`,
+  });
   const v = await inspect(`${name}:main-suggested`, `${name}:uk-remote-shipping`, ['TAX_REGION']);
   assert.deepEqual([v.replayed, v.suggested, v.unsteady, v.undo.safe], [201, 1, 0, true]);
   assert.match(v.blocked.join(), /fail with a server error/);

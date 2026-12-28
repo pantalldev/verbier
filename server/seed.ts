@@ -16,18 +16,28 @@ export function random(seed: number) {
   };
 }
 
-export type Recorded = { method: string; path: string; body?: unknown; headers?: Record<string, string>;
+export type Recorded = {
+  method: string;
+  path: string;
+  body?: unknown;
+  headers?: Record<string, string>;
   /** For work done in the background: wait until this page no longer says this. */
   settle?: { path: string; gone: string };
 };
 
-export const demoSettings = { staging: { TAX_REGION: 'test', GIFT_PARTNER_KEY: 'staging-demo-value' }, prod: { TAX_REGION: 'live' } };
+export const demoSettings = {
+  staging: { TAX_REGION: 'test', GIFT_PARTNER_KEY: 'staging-demo-value' },
+  prod: { TAX_REGION: 'live' },
+};
 
 /** 200 recorded requests. Every UK order here has a postcode, which real traffic doesn't guarantee. */
 export function recording(): Recorded[] {
   const r = random(7);
   const pick = <T>(xs: T[]) => xs[Math.floor(r() * xs.length)];
-  const out: Recorded[] = [{ method: 'GET', path: '/' }, { method: 'GET', path: '/products' }];
+  const out: Recorded[] = [
+    { method: 'GET', path: '/' },
+    { method: 'GET', path: '/products' },
+  ];
   let orders = 0;
   while (out.length < 200) {
     if (orders > 0 && r() < 0.15) {
@@ -50,7 +60,20 @@ export function recording(): Recorded[] {
 
 async function commit(repo: string, title: string, says: string, author: string) {
   await git(repo, ['add', '-A']);
-  await git(repo, ['-c', `user.name=${author}`, '-c', 'user.email=demo@verbier.localhost', '-c', 'commit.gpgsign=false', 'commit', '-q', '-m', title, '-m', says]);
+  await git(repo, [
+    '-c',
+    `user.name=${author}`,
+    '-c',
+    'user.email=demo@verbier.localhost',
+    '-c',
+    'commit.gpgsign=false',
+    'commit',
+    '-q',
+    '-m',
+    title,
+    '-m',
+    says,
+  ]);
 }
 
 export async function applyChange(repo: string, change: SampleChange, from = 'main') {
