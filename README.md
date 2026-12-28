@@ -11,7 +11,7 @@ Claude Code and Codex can write a change in minutes. Knowing whether it is safe 
 1. **Open a pull request.** Build the change on your computer with whatever you like. Opening the pull request starts everything below, and every push to it starts it again.
 2. **Read the review.** Claude reads the change for security, privacy, saved data, reliability, speed and completeness. Each problem is one sentence, such as *Orders over $1,000 are charged no tax at all*. Where it can, Verbier tries the problem on the running app and marks it **confirmed** or **not confirmed**.
 3. **See what's different.** Each difference is a sentence, such as *Tax becomes $0.00, only seen when subtotal is $1,238.00 or more*, with an example of today and after. You say whether each one is right.
-4. **Try it.** Use today’s version and the new one side by side, on throwaway data. Ask Claude questions about it. For each pull request, Claude also writes requests aimed at the change's edges, and it is checked again with them before it can be merged.
+4. **Try it.** Use today’s version and the new one side by side, on throwaway data. Ask Claude questions about it, or press **Test it harder** to have Claude write requests aimed at the change's edges.
 5. **Send it back if it's wrong.** **Copy what to fix** gives you a message with all the evidence to paste into Claude Code. Push, and it is checked again.
 6. **Release.** One button moves it to staging, and another to production. On the machine it goes to 5% of customers, then 50%, then everyone, and comes back by itself if it starts failing. For a project that is deployed from GitHub, the same buttons merge the pull request and release it there, once GitHub's own checks pass.
 
@@ -39,7 +39,7 @@ If you tick *Post the result on each pull request* when you add it, each one get
 2. **Compare.** The live version and the new one answer the same 200 recorded requests. Differences are grouped, and where one simple rule explains a group, Verbier says so: *tax becomes $0.00, only seen when the subtotal is $1,238.00 or more.* It describes the requests it replayed, so the real cutoff may be lower.
 3. **Undo check.** The old version is run against data the new one has already changed. If it breaks, the change can't be undone, and it isn't allowed into prod.
 4. **Code review.** Claude reads the change twice, once for each kind of risk and once following ordinary situations through the code, and then tries to prove its own findings wrong. For what is left, it says beforehand what the app would reply if each problem is real. Verbier sends those requests to fresh copies of the new version and the live one. If the new one replies that way and the live one doesn't, the problem is confirmed. If both do, it isn't this change's fault and doesn't stop it. A serious problem, confirmed or not, blocks the release until it is fixed or someone writes down why it's fine.
-5. **Edges.** Claude reads the change once more and writes requests for the cases it might get wrong. They are replayed like the others and stay with the change. This happens by itself for pull requests, and is the button *Test it harder* elsewhere.
+5. **Edges, if you ask.** *Test it harder* has Claude read the change once more and write requests for the cases it might get wrong. They are replayed like the others and stay with the change. It only runs when you press it, because it uses your Claude allowance.
 6. **Staging.** The exact package that was tested runs with staging settings.
 7. **Prod.** It goes to 5% of visitors, then 50%, then everyone. If it fails more often than the live version, it is undone automatically.
 
@@ -119,7 +119,7 @@ So a comparison is only as good as the requests it replays. A clean result means
 - It only sees differences that a request triggers, whether recorded or written by Claude. A crash can also hide other differences until it is fixed.
 - It watches for failed requests during a rollout. A wrong answer that returns successfully won't trigger an undo.
 - Settings are stored in a local file only you can read, not in a secrets manager.
-- The code review can miss things and can be wrong. On nine real bugs, reading alone [found 4](https://github.com/pantalldev/verbier-real-bugs/tree/main/review). It has been changed since, and a second set is being measured.
+- The code review can miss things and can be wrong. On nine real bugs, reading alone [found 4](https://github.com/pantalldev/verbier-real-bugs/tree/main/review), and 2 of 10 on a second set. It has been changed since, and the new version hasn't been measured.
 - Pull requests from forks are ignored, because anyone can open one on a public repository and its code would run on your machine.
 - Merging and releasing through GitHub needs a deployment repository laid out like [verbier-deploy](https://github.com/pantalldev/verbier-deploy), and is set by hand in `.data/projects.json`. Without one, releasing happens on this machine and doesn't merge the pull request.
 - The page has no login and only answers on this machine.
