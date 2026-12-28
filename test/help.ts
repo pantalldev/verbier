@@ -3,8 +3,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { TestContext } from 'node:test';
 import { changes, type SampleChange } from '../sample/changes.ts';
-import { Engine, type Asker, type Options } from '../server/engine.ts';
+import type { Asker } from '../server/assistant.ts';
+import { Engine } from '../server/engine.ts';
 import type { Fixer } from '../server/fix.ts';
+import type { Options } from '../server/records.ts';
 import type { Reader } from '../server/suggest.ts';
 import { demoSettings, seed } from '../server/seed.ts';
 

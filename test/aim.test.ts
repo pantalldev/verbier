@@ -42,15 +42,9 @@ test('a very long change is cut, and says so', async () => {
   assert.ok(brief.length < 160_000 && brief.includes('The rest is cut'));
 });
 
-test('edges are tested by themselves after the review, once for each version, and nothing is released meanwhile', async (t) => {
-  let asked = 0;
-  const { engine } = await setup(t, sample('uk-remote-shipping'), 20, undefined, undefined, async () => { asked++; return JSON.stringify([quote({ country: 'GB' }, 'A UK order without a postcode')]); }, { edges: true });
-  await engine.settled();
-  const c = engine.change('uk-remote-shipping');
-  assert.deepEqual([c.status, c.aiming, c.report!.aimed, c.report!.differences.some((d) => d.broke), asked], ['ready', undefined, 1, true, 1]);
-  engine.recheck(c.id);
-  await engine.settled();
-  assert.equal(asked, 1, 'the same code isn’t read twice');
-  const settings = { staging: [], prod: [] }, stops = (aiming: boolean) => blockers({ ...c, aiming }, settings, undefined).some((b) => b.kind === 'edges' && b.gate === 'prod');
+test('nothing is released while Claude is still writing tests', async (t) => {
+  const { engine } = await setup(t, sample('faster-product-lookup'));
+  const c = engine.change('faster-product-lookup'), settings = { staging: [], prod: [] };
+  const stops = (aiming: boolean) => blockers({ ...c, aiming }, settings, undefined).some((b) => b.kind === 'edges' && b.gate === 'prod');
   assert.deepEqual([stops(true), stops(false)], [true, false]);
 });

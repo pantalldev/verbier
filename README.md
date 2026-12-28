@@ -127,4 +127,16 @@ So a comparison is only as good as the requests it replays. A clean result means
 
 ## Layout
 
-`server/engine.ts` runs the pipeline, `gates.ts` holds the release rules, `connect.ts` adds a project, `pulls.ts` follows pull requests, `releases.ts` merges and releases through GitHub, `review.ts` runs the code review and its proofs, `compare.ts` finds and explains differences, `router.ts` splits traffic, `coverage.ts` finds untested lines, `images.ts` compares container images, `record.ts` saves results for the public page, `sample/` is the shop used by the local demo and tests (like `corner-shop`, with a storefront), `demo.ts` records the public demo, and `web/` is the interface.
+`server/engine.ts` connects the parts of one project, in the order a change goes through them:
+
+| File | Job |
+|---|---|
+| `incoming.ts` | Finds pull requests or branches, and posts results back |
+| `check.ts` | Builds a change, runs its tests, compares it with the live version and tries the undo |
+| `reviews.ts`, `review.ts` | Runs the code review, and tries to prove each finding |
+| `decisions.ts`, `gates.ts` | Records what a person decided, and holds the release rules |
+| `environments.ts` | Runs staging and production: rollout, automatic undo, restarts |
+| `assistant.ts`, `trials.ts` | Fixes, extra tests and questions; trying a change by hand |
+| `records.ts` | Everything known about the project, and the only way to change it |
+
+Around that: `connect.ts` adds a project, `releases.ts` merges and releases through GitHub, `compare.ts` finds and explains differences, `router.ts` splits traffic, `isolate.ts` holds the sandbox, `coverage.ts` finds untested lines and `images.ts` compares container images. `sample/` is the shop used by the demo and the tests, `demo.ts` records the public demo, and `web/` is the interface.
