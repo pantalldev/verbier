@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { join, sep } from 'node:path';
 import { runClaude } from './claude.ts';
-import type { Reply } from './compare.ts';
+import type { Reply } from './replay.ts';
 import type { Recorded } from './seed.ts';
 import type { Reader } from './suggest.ts';
 

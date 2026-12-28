@@ -160,6 +160,7 @@ export class Engine extends EventEmitter {
       if (c.aiming)
         records.update(c.id, (x) => {
           delete x.aiming;
+          x.aimFailed = 'Verbier was closed before they were finished.';
         });
       if (c.status === 'fixing')
         records.update(c.id, (x) =>

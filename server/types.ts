@@ -72,6 +72,8 @@ export type Change = {
   review?: Review;
   /** Claude is writing extra requests for it. */
   aiming?: boolean;
+  /** Why the last attempt to write them failed. */
+  aimFailed?: string;
 };
 export type Answer = { question: string; answer: string | null; failed?: boolean; at: number; head: string };
 /** Two private copies running side by side on fresh data: what customers have now, and this change. */

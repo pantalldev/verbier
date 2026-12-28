@@ -41,6 +41,7 @@ test('when Claude can’t write any, the earlier result stands', async (t) => {
   const c = engine.change('faster-product-lookup');
   assert.deepEqual([c.status, c.aiming, c.report!.aimed], ['ready', undefined, 0]);
   assert.match(engine.snapshot().events[0].text, /could not write tests/);
+  assert.ok(c.aimFailed, 'the reason is on the change itself');
 });
 
 test('a request that already fails today does not count against undoing', async (t) => {

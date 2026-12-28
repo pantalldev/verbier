@@ -4,7 +4,8 @@ import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { parseArgs, promisify } from 'node:util';
 import type { AppConfig } from './build.ts';
-import { affected, compare, replay, volatile, type Difference } from './compare.ts';
+import { affected, compare, volatile, type Difference } from './compare.ts';
+import { newlyFailing, replay } from './replay.ts';
 import type { Recorded } from './seed.ts';
 
 const run = promisify(execFile);
@@ -123,8 +124,7 @@ export async function inspect(
     let undo = { safe: true, note: 'The current version works on data written by the new one.' };
     try {
       const old = await launch(live, volumes[1], settings, rules.health);
-      const failed = (r: { status: number }) => r.status >= 500 || r.status === 0;
-      const broken = (await replay(old.base, requests)).filter((r, i) => failed(r) && !failed(was[i])).length;
+      const broken = newlyFailing(was, await replay(old.base, requests));
       if (broken)
         undo = {
           safe: false,

@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import { basename, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { AppConfig } from './build.ts';
-import { connect, Unsuited, type Joining } from './connect.ts';
+import { connect, type Joining } from './connect.ts';
 import { Engine } from './engine.ts';
 import { git } from './git.ts';
 import { mergedAs, openPulls, postComment, slug } from './pulls.ts';
@@ -10,6 +10,7 @@ import type { Options } from './records.ts';
 import { Releases } from './releases.ts';
 import { demoSettings, seed, type Recorded } from './seed.ts';
 import { Traffic } from './traffic.ts';
+import { Unsuited } from './understand.ts';
 
 export const home = process.env.VERBIER_DATA ?? fileURLToPath(new URL('../.data', import.meta.url));
 type Entry = {

@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { compare, findRule, type Reply } from '../server/compare.ts';
+import { compare } from '../server/compare.ts';
+import type { Reply } from '../server/replay.ts';
+import { findRule } from '../server/rule.ts';
 
 const req = (n: number) => ({ method: 'POST', path: '/quote', body: { n } });
 const ok = (body: unknown): Reply => ({ status: 200, body });

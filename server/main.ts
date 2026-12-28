@@ -4,10 +4,11 @@ import { extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Refused } from './records.ts';
 import { isolation } from './isolate.ts';
-import { repositories, Unsuited, type Joining } from './connect.ts';
+import { repositories, type Joining } from './connect.ts';
 import { joinUp, openAll, type Project } from './projects.ts';
 import { Declined } from './releases.ts';
 import type { EnvName } from './types.ts';
+import { Unsuited } from './understand.ts';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const port = Number(process.env.VERBIER_PORT ?? 4100);
@@ -87,53 +88,56 @@ const envName = (v: unknown): EnvName => {
   throw new Refused('Unknown environment.');
 };
 
-async function act({ engine, traffic, releases }: Project, path: string, b: Record<string, unknown>) {
-  const [, what, id = '', verb] =
-    /^\/(change|undo|traffic|setting|release|finish|cancel)(?:\/([^/]+)\/(\w+))?$/.exec(path) ?? [];
-  const name = decodeURIComponent(id);
-  const line = () => {
-    if (!releases) throw new Refused('This project isn’t released through GitHub.');
-    return releases;
-  };
-  if (what === 'release') {
+type Body = Record<string, unknown>;
+/** What can be done with one change. */
+const CHANGE: Record<string, (p: Project, id: string, b: Body) => unknown> = {
+  decide: ({ engine }, id, b) => {
+    const verdict = b.verdict === 'expected' || b.verdict === 'wrong' ? b.verdict : null;
+    engine.decide(id, String(b.key), verdict, String(b.why ?? ''));
+  },
+  merge: async (p, id) => {
+    const m = p.engine.mergeable(id);
+    await line(p).merge(m.number, m.head, m.title);
+    await p.engine.scan().catch(() => {});
+    lookAgain(p);
+  },
+  staging: ({ engine }, id) => engine.toStaging(id),
+  ship: ({ engine }, id) => engine.ship(id),
+  try: ({ engine }, id, b) => (b.on === false ? engine.stopTrial(id) : engine.tryOut(id)),
+  ask: ({ engine }, id, b) => engine.ask(id, String(b.question ?? '')),
+  harder: ({ engine }, id) => engine.harder(id),
+  review: ({ engine }, id) => engine.reviewAgain(id),
+  fix: ({ engine }, id, b) => engine.fix(id, String(b.note ?? '')),
+  back: ({ engine }, id, b) => engine.sendBack(id, String(b.note ?? '')),
+};
+/** What can be done with a whole project. */
+const PROJECT: Record<string, (p: Project, b: Body) => unknown> = {
+  undo: ({ engine }) => engine.undo(),
+  traffic: ({ traffic }, b) => traffic.set(b.on === true),
+  setting: ({ engine }, b) => engine.setSetting(envName(b.env), String(b.key), String(b.value ?? '')),
+  release: (p, b) => {
     if (b.to !== 'staging' && b.to !== 'production') throw new Refused('Unknown environment.');
-    return line().release(b.to, typeof b.digest === 'string' ? b.digest : undefined);
-  }
-  if (what === 'finish') {
-    await line().finish(Number(b.number));
-    return void line()
-      .look()
-      .catch(() => {});
-  }
-  if (what === 'cancel') return line().cancel(Number(b.number));
-  if (verb === 'merge') {
-    const m = engine.mergeable(name);
-    await line().merge(m.number, m.head, m.title);
-    await engine.scan().catch(() => {});
-    return void line()
-      .look()
-      .catch(() => {});
-  }
-  if (what === 'undo') return engine.undo();
-  if (what === 'traffic') return traffic.set(b.on === true);
-  if (what === 'setting') return engine.setSetting(envName(b.env), String(b.key), String(b.value ?? ''));
-  if (what !== 'change') throw new Refused('Unknown action.');
-  if (verb === 'decide')
-    return engine.decide(
-      name,
-      String(b.key),
-      b.verdict === 'expected' || b.verdict === 'wrong' ? b.verdict : null,
-      String(b.why ?? ''),
-    );
-  if (verb === 'staging') return engine.toStaging(name);
-  if (verb === 'ship') return engine.ship(name);
-  if (verb === 'try') return b.on === false ? engine.stopTrial(name) : engine.tryOut(name);
-  if (verb === 'ask') return engine.ask(name, String(b.question ?? ''));
-  if (verb === 'harder') return engine.harder(name);
-  if (verb === 'review') return engine.reviewAgain(name);
-  if (verb === 'fix') return engine.fix(name, String(b.note ?? ''));
-  if (verb === 'back') return engine.sendBack(name, String(b.note ?? ''));
-  throw new Refused('Unknown action.');
+    return line(p).release(b.to, typeof b.digest === 'string' ? b.digest : undefined);
+  },
+  finish: async (p, b) => {
+    await line(p).finish(Number(b.number));
+    lookAgain(p);
+  },
+  cancel: (p, b) => line(p).cancel(Number(b.number)),
+};
+function line({ releases }: Project) {
+  if (!releases) throw new Refused('This project isn’t released through GitHub.');
+  return releases;
+}
+/** GitHub has just been told to do something. The page shows it as soon as it is there. */
+const lookAgain = (p: Project) => void p.releases?.look().catch(() => {});
+
+async function act(project: Project, path: string, b: Body) {
+  const [, id, verb] = /^\/change\/([^/]+)\/(\w+)$/.exec(path) ?? [];
+  const known = (list: object, name: string) => Object.hasOwn(list, name);
+  if (verb && known(CHANGE, verb)) await CHANGE[verb](project, decodeURIComponent(id), b);
+  else if (known(PROJECT, path.slice(1))) await PROJECT[path.slice(1)](project, b);
+  else throw new Refused('Unknown action.');
 }
 
 const server = createServer(async (req, res) => {

@@ -139,4 +139,4 @@ So a comparison is only as good as the requests it replays. A clean result means
 | `assistant.ts`, `trials.ts` | Fixes, extra tests and questions; trying a change by hand |
 | `records.ts` | Everything known about the project, and the only way to change it |
 
-Around that: `connect.ts` adds a project, `releases.ts` merges and releases through GitHub, `compare.ts` finds and explains differences, `router.ts` splits traffic, `isolate.ts` holds the sandbox, `coverage.ts` finds untested lines and `images.ts` compares container images. `sample/` is the shop used by the demo and the tests, `demo.ts` records the public demo, and `web/` is the interface.
+Around that: `connect.ts` adds a project and `understand.ts` works out how it starts, `releases.ts` merges and releases through GitHub, `replay.ts` sends the requests, `compare.ts` finds what differs, `rule.ts` works out when, `pages.ts` does it for web pages, `router.ts` splits traffic, `isolate.ts` holds the sandbox, `coverage.ts` finds untested lines and `images.ts` compares container images. `sample/` is the shop used by the demo and the tests, `demo.ts` records the public demo, and `web/` is the interface.

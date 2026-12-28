@@ -2,12 +2,13 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { BuildFailed, type AppConfig, type Build } from './build.ts';
-import { affected, compare, replay, volatile, type Difference } from './compare.ts';
+import { affected, compare, volatile, type Difference } from './compare.ts';
 import { untestedLines } from './coverage.ts';
 import { seen } from './decisions.ts';
 import { LIVE_REF } from './environments.ts';
 import { combine, git } from './git.ts';
 import type { Records } from './records.ts';
+import { newlyFailing, replay } from './replay.ts';
 import { runTests, start, type Running } from './runner.ts';
 import type { Recorded } from './seed.ts';
 import type { Report, Risk, Step } from './types.ts';
@@ -230,8 +231,7 @@ async function undoCheck(
     const app = await bench.launch(before, 'after', settings);
     const replies = await replay(app.port, requests);
     await app.stop();
-    const failed = (r: { status: number }) => r.status >= 500 || r.status === 0;
-    const broken = replies.filter((r, i) => failed(r) && !failed(was[i])).length; // what fails today anyway isn't the change's doing
+    const broken = newlyFailing(was, replies);
     if (!broken) return { safe: true, note: 'The current version still works on data this one has touched.' };
     return {
       safe: false,

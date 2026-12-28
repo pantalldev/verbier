@@ -65,7 +65,12 @@ export class Assistant {
         // Claude has just been at work on it, so go straight on to testing the edges. Without that the usual checks still run.
         if (!this.#records.closing)
           this.#records.update(id, (x) => (x.progress = 'Claude is writing tests for what it changed'));
-        await this.#aim(id, await git(this.#records.opts.repo, ['rev-parse', `refs/heads/${id}`])).catch(() => {});
+        await this.#aim(id, await git(this.#records.opts.repo, ['rev-parse', `refs/heads/${id}`])).catch(
+          (err: Error) => {
+            if (!this.#records.closing)
+              this.#records.log('bad', `Claude could not write tests for “${c.title}”: ${err.message}`, id);
+          },
+        );
         this.#records.update(id, (c) => Object.assign(c, { status: 'sent_back', progress: null, wrote: said || null }));
         await this.#then.scan();
       })
@@ -82,7 +87,10 @@ export class Assistant {
     const c = this.#records.change(id);
     if (c.status !== 'ready') throw new Refused('It can be tested harder once the checks have passed.');
     if (c.aiming) throw new Refused('Claude is already writing tests for it.');
-    this.#records.update(id, (x) => (x.aiming = true));
+    this.#records.update(id, (x) => {
+      x.aiming = true;
+      delete x.aimFailed;
+    });
     const job = this.#aim(id, c.head)
       .then(
         (n) => {
@@ -90,8 +98,9 @@ export class Assistant {
           return true;
         },
         (err: Error) => {
-          if (!this.#records.closing)
-            this.#records.log('bad', `Claude could not write tests for “${c.title}”: ${err.message}`, id);
+          if (this.#records.closing) return false;
+          this.#records.update(id, (x) => (x.aimFailed = err.message));
+          this.#records.log('bad', `Claude could not write tests for “${c.title}”: ${err.message}`, id);
           return false;
         },
       )

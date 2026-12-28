@@ -53,9 +53,16 @@ type Saved = {
 };
 const STAGES: Stage[] = ['dev', 'staging', 'production'];
 const LINE = /^[ +]*digest: (sha256:[0-9a-f]{64})(?: # ([0-9a-f]{7,40}) ?(.*))?$/;
+/** The version a file says to run. */
+const pinned = (text: string): Omit<Version, 'at'> | null => {
+  const m = text
+    .split('\n')
+    .map((l) => LINE.exec(l))
+    .find(Boolean);
+  return m ? { digest: m[1], commit: m[2] ?? '', title: m[3] || 'Unnamed version' } : null;
+};
 /** GitHub puts the pull request's number after the title. */
 const plain = (title: string) => title.replace(/ \(#?\d+\)$/, '');
-const NAMES: Record<Stage, string> = { dev: 'dev', staging: 'staging', production: 'production' };
 export class Declined extends Error {}
 
 /** Follows and drives releases that GitHub carries out. GitHub's own rules still decide what may be merged. */
@@ -130,7 +137,7 @@ export class Releases extends EventEmitter {
   }
 
   async #look() {
-    const { app, appRepo, deploy, main, folder, address } = this.#at;
+    const { app, appRepo, deploy, main, address } = this.#at;
     if (!existsSync(this.#repo))
       await git(this.#at.data, [
         'clone',
@@ -145,78 +152,9 @@ export class Releases extends EventEmitter {
       git(appRepo, ['fetch', '-q', 'origin', `+refs/heads/${main}:refs/remotes/origin/${main}`]),
     ]);
     const envs = {} as Release['envs'];
-    for (const s of STAGES) {
-      const log = (
-        await git(this.#repo, [
-          'log',
-          '-p',
-          '-n',
-          '30',
-          '--format=%x00%cI',
-          'refs/heads/main',
-          '--',
-          `${folder}/${s}/kustomization.yaml`,
-        ])
-      )
-        .split('\0')
-        .slice(1);
-      const ran: Version[] = log.flatMap((entry) => {
-        const [when, ...lines] = entry.split('\n'),
-          m = lines
-            .filter((l) => l.startsWith('+'))
-            .map((l) => LINE.exec(l))
-            .find(Boolean);
-        return m ? [{ digest: m[1], commit: m[2] ?? '', title: m[3] || 'Unnamed version', at: Date.parse(when) }] : [];
-      });
-      const file = await git(this.#repo, ['show', `refs/heads/main:${folder}/${s}/kustomization.yaml`]);
-      const now = file
-        .split('\n')
-        .map((l) => LINE.exec(l))
-        .find(Boolean);
-      if (!now) throw new Error(`${s} has no image`);
-      const shared = await git(this.#repo, [
-        'grep',
-        '-hE',
-        'name: [A-Z][A-Z0-9_]+',
-        'refs/heads/main',
-        '--',
-        `${folder}/base`,
-        `${folder}/${s}`,
-      ]).catch(() => '');
-      envs[s] = {
-        digest: now[1],
-        commit: now[2] ?? '',
-        title: now[3] || 'Unnamed version',
-        at: ran.find((v) => v.digest === now[1])?.at ?? 0,
-        history: ran
-          .filter((v, i) => v.digest !== now[1] && ran.findIndex((x) => x.digest === v.digest) === i)
-          .slice(0, 10),
-        settings: [...new Set([...shared.matchAll(/name: ([A-Z][A-Z0-9_]+)/g)].map((m) => m[1]))],
-      };
-    }
-    const head = await git(appRepo, ['rev-parse', `refs/remotes/origin/${main}`]);
+    for (const s of STAGES) envs[s] = await this.#stage(s);
     const moving = await this.#moving(envs);
-    let building: Release['building'] = null;
-    if (!envs.dev.commit || !head.startsWith(envs.dev.commit)) {
-      const runs: { name: string; status: string; conclusion: string; headSha: string }[] = JSON.parse(
-        await this.#gh(['run', 'list', '-R', app, '-b', main, '-c', head, '--json', 'name,status,conclusion,headSha']),
-      );
-      const failed = runs.some(
-          (r) => r.status === 'completed' && ['failure', 'timed_out', 'startup_failure'].includes(r.conclusion),
-        ),
-        done = runs.length > 0 && runs.every((r) => r.status === 'completed');
-      building = {
-        commit: head.slice(0, 7),
-        title: plain(await git(appRepo, ['show', '-s', '--format=%s', head])),
-        state: failed ? 'failed' : done ? 'arriving' : 'building',
-      };
-      // Dev has a timer of its own, but GitHub often runs those hours late.
-      if (done && !failed && this.#saved.nudged !== head) {
-        await this.#gh(['workflow', 'run', 'dev.yml', '-R', deploy]);
-        this.#saved.nudged = head;
-        this.#save();
-      }
-    }
+    const building = await this.#building(envs.dev.commit);
     const waiting = {} as Record<Hop, Waiting[]>;
     for (const [to, from] of [
       ['staging', 'dev'],
@@ -225,6 +163,57 @@ export class Releases extends EventEmitter {
       waiting[to] = await this.#between(envs[to].commit, envs[from].commit);
     this.#view = { app, deploy, envs, moving, building, waiting, reached: await this.#reached(envs) };
     this.emit('update');
+  }
+
+  /** What one environment runs now, and what it ran before. */
+  async #stage(stage: Stage): Promise<Release['envs'][Stage]> {
+    const { folder } = this.#at,
+      file = `${folder}/${stage}/kustomization.yaml`;
+    const now = pinned(await git(this.#repo, ['show', `refs/heads/main:${file}`]));
+    if (!now) throw new Error(`${stage} has no image`);
+
+    const log = await git(this.#repo, ['log', '-p', '-n', '30', '--format=%x00%cI', 'refs/heads/main', '--', file]);
+    const ran: Version[] = log
+      .split('\0')
+      .slice(1)
+      .flatMap((entry) => {
+        const [when, ...lines] = entry.split('\n');
+        const version = pinned(lines.filter((l) => l.startsWith('+')).join('\n'));
+        return version ? [{ ...version, at: Date.parse(when) }] : [];
+      });
+    const search = ['grep', '-hE', 'name: [A-Z][A-Z0-9_]+', 'refs/heads/main', '--'];
+    const settings = await git(this.#repo, [...search, `${folder}/base`, `${folder}/${stage}`]).catch(() => '');
+    const first = (v: Version, i: number) => ran.findIndex((x) => x.digest === v.digest) === i;
+    return {
+      ...now,
+      at: ran.find((v) => v.digest === now.digest)?.at ?? 0,
+      history: ran.filter((v, i) => v.digest !== now.digest && first(v, i)).slice(0, 10),
+      settings: [...new Set([...settings.matchAll(/name: ([A-Z][A-Z0-9_]+)/g)].map((m) => m[1]))],
+    };
+  }
+
+  /** The newest merged version, while it isn't on dev yet. */
+  async #building(onDev: string): Promise<Release['building']> {
+    const { app, appRepo, deploy, main } = this.#at;
+    const head = await git(appRepo, ['rev-parse', `refs/remotes/origin/${main}`]);
+    if (onDev && head.startsWith(onDev)) return null;
+    const list = ['run', 'list', '-R', app, '-b', main, '-c', head, '--json', 'name,status,conclusion,headSha'];
+    const runs: { status: string; conclusion: string }[] = JSON.parse(await this.#gh(list));
+    const failed = runs.some(
+      (r) => r.status === 'completed' && ['failure', 'timed_out', 'startup_failure'].includes(r.conclusion),
+    );
+    const done = runs.length > 0 && runs.every((r) => r.status === 'completed');
+    // Dev has a timer of its own, but GitHub often runs those hours late.
+    if (done && !failed && this.#saved.nudged !== head) {
+      await this.#gh(['workflow', 'run', 'dev.yml', '-R', deploy]);
+      this.#saved.nudged = head;
+      this.#save();
+    }
+    return {
+      commit: head.slice(0, 7),
+      title: plain(await git(appRepo, ['show', '-s', '--format=%s', head])),
+      state: failed ? 'failed' : done ? 'arriving' : 'building',
+    };
   }
 
   /** What is in one version and not in another. */
@@ -314,28 +303,19 @@ export class Releases extends EventEmitter {
           p.headRefOid,
         ]);
         delete this.#saved.wanted[p.number];
-        this.#log('good', `“${move.title}” is now the version for ${NAMES[to]}.`);
+        this.#log('good', `“${move.title}” is now the version for ${to}.`);
         await git(this.#repo, ['fetch', '-q', 'origin', '+refs/heads/main:refs/heads/main']);
-        const file = await git(this.#repo, ['show', `refs/heads/main:${this.#at.folder}/${to}/kustomization.yaml`]),
-          now = file
-            .split('\n')
-            .map((l) => LINE.exec(l))
-            .find(Boolean);
-        if (now && now[1] !== envs[to].digest)
-          envs[to] = {
-            ...envs[to],
-            history: [envs[to], ...envs[to].history],
-            digest: now[1],
-            commit: now[2] ?? '',
-            title: now[3] || 'Unnamed version',
-            at: Date.now(),
-          };
+        const now = pinned(
+          await git(this.#repo, ['show', `refs/heads/main:${this.#at.folder}/${to}/kustomization.yaml`]),
+        );
+        if (now && now.digest !== envs[to].digest)
+          envs[to] = { ...envs[to], history: [envs[to], ...envs[to].history], ...now, at: Date.now() };
         continue;
       }
       if (failed && wanted)
         this.#log(
           'bad',
-          `“${move.title}” was not released to ${NAMES[to]}: ${checks
+          `“${move.title}” was not released to ${to}: ${checks
             .filter((c) => c.state === 'failed')
             .map((c) => c.name)
             .join(', ')} failed.`,
@@ -353,11 +333,11 @@ export class Releases extends EventEmitter {
       if (!v) throw new Declined('Verbier is still reading where things are. Try again in a moment.');
       const from = v.envs[to === 'staging' ? 'dev' : 'staging'],
         next = digest ? v.envs[to].history.find((h) => h.digest === digest) : from;
-      if (!next) throw new Declined(`That version was never on ${NAMES[to]}.`);
+      if (!next) throw new Declined(`That version was never on ${to}.`);
       if (next.digest === v.envs[to].digest)
         throw new Declined(`${to === 'staging' ? 'Staging' : 'Production'} already has that version.`);
       const other = v.moving.find((m) => m.to === to);
-      if (other) throw new Declined(`“${other.title}” is already on its way to ${NAMES[to]}.`);
+      if (other) throw new Declined(`“${other.title}” is already on its way to ${to}.`);
       const path = `${folder}/${to}/kustomization.yaml`,
         api = (rest: string[], body?: object) =>
           this.#gh(['api', ...rest, ...(body ? ['--input', '-'] : [])], body && JSON.stringify(body)).then((t) =>
@@ -407,7 +387,7 @@ export class Releases extends EventEmitter {
       };
       this.#log(
         'plain',
-        `${digest ? 'Going back to' : 'Releasing'} “${plain(next.title)}” ${digest ? 'on' : 'to'} ${NAMES[to]}. GitHub is checking it first.`,
+        `${digest ? 'Going back to' : 'Releasing'} “${plain(next.title)}” ${digest ? 'on' : 'to'} ${to}. GitHub is checking it first.`,
       );
       this.#save();
     });
@@ -437,7 +417,7 @@ export class Releases extends EventEmitter {
       await this.#gh(['pr', 'close', String(number), '-R', this.#at.deploy]);
       delete this.#saved.wanted[number];
       this.#view = { ...this.#view!, moving: this.#view!.moving.filter((x) => x.number !== number) };
-      this.#log('plain', `“${m.title}” was not released to ${NAMES[m.to]}. Cancelled.`);
+      this.#log('plain', `“${m.title}” was not released to ${m.to}. Cancelled.`);
       this.#save();
     });
   }
